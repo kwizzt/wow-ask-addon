@@ -1,5 +1,11 @@
 # Changes
 
+## 0.7.0
+
+- A new look, with dark and light themes.
+- Gear answers show a verdict for each of your sets.
+- You can type follow-up questions in the app.
+
 ## 0.6.0
 
 - There is now a normal Windows installer, AskClaudeSetup.exe. Python is included.

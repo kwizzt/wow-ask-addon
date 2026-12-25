@@ -9,7 +9,7 @@ $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ask Claude.lnk'
 $p = Start-Process dist\AskClaudeSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /LOG=dist\setup.log' -PassThru
 if (-not $p.WaitForExit(240000)) { throw 'Setup did not finish.' }
 Check 'setup exit code' ($p.ExitCode -eq 0)
-Check 'app copied' (Test-Path "$app\ask_claude.py")
+Check 'app copied' ((Test-Path "$app\ask_claude.py") -and (Test-Path "$app\lib\customtkinter") -and (Test-Path "$app\icon.ico"))
 Check 'addon copied' ((Test-Path "$addon\AskClaude.toc") -and (Test-Path "$addon\Bindings.xml"))
 Check 'shortcut made' (Test-Path $desktop)
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
@@ -28,8 +28,11 @@ Check 'app checks' ($LASTEXITCODE -eq 0)
 $p = Start-Process "$app\python\pythonw.exe" "`"$app\setup\install.py`"" -PassThru -Wait
 Check 'running setup again' ($p.ExitCode -eq 0)
 
+$p = Start-Process "$app\python\pythonw.exe" "`"$PWD\install.py`"" -PassThru -Wait
+Check 'updating from a download' ($p.ExitCode -eq 0)
+
 $p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -PassThru -Wait
 Start-Sleep 5
 Check 'addon removed' (-not (Test-Path $addon))
 Check 'shortcut removed' (-not (Test-Path $desktop))
-Check 'app removed' (-not (Test-Path "$app\ask_claude.py"))
+Check 'app removed' ((-not (Test-Path "$app\ask_claude.py")) -and (-not (Test-Path "$app\lib")))

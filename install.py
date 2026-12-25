@@ -88,8 +88,12 @@ def install_addon(forever):
 
 
 def install_app(target):
-    os.makedirs(target, exist_ok=True)
-    shutil.copy(os.path.join(HERE, "app", "ask_claude.py"), target)
+    skip = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(os.path.join(HERE, "app"), target, dirs_exist_ok=True, ignore=skip)
+    # AskClaudeSetup.exe keeps its own copy for uninstalling: keep that one current too.
+    kept = os.path.join(target, "setup")
+    if os.path.isdir(kept) and os.path.abspath(kept) != HERE:
+        shutil.copy(os.path.join(HERE, "install.py"), kept)
     return os.path.join(target, "ask_claude.py")
 
 
@@ -107,6 +111,11 @@ def remove():
             os.rmdir(addon)  # only succeeds if nothing else is in it
         except OSError:
             pass
+    shutil.rmtree(os.path.join(app_folder(), "lib"), ignore_errors=True)
+    try:
+        os.remove(os.path.join(app_folder(), "icon.ico"))
+    except OSError:
+        pass
     subprocess.run(["powershell", "-NoProfile", "-Command", "foreach ($place in 'Desktop', 'Programs') {"
                     " Remove-Item (Join-Path ([Environment]::GetFolderPath($place)) 'Ask Claude.lnk')"
                     " -ErrorAction SilentlyContinue }"], creationflags=subprocess.CREATE_NO_WINDOW)
@@ -119,6 +128,7 @@ foreach ($place in 'Desktop', 'Programs') {
   $link.TargetPath = $env:ASK_PYTHON
   $link.Arguments = '"' + $env:ASK_SCRIPT + '"'
   $link.WorkingDirectory = Split-Path $env:ASK_SCRIPT
+  $link.IconLocation = Join-Path (Split-Path $env:ASK_SCRIPT) 'icon.ico'
   $link.Save()
 }
 """

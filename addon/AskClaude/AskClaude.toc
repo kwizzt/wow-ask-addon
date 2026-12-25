@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Ask Claude
 ## Notes: Ask Claude about items, quests and your character. Uses copy and paste.
-## Version: 0.6.0
+## Version: 0.7.0
 ## OptionalDeps: Syndicator, QuestieDB, Questie
 ## SavedVariables: AskClaudeDB
 

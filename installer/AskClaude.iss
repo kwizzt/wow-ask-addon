@@ -17,6 +17,8 @@ OutputBaseFilename=AskClaudeSetup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\app\icon.ico
+UninstallDisplayIcon={app}\setup\app\icon.ico
 UninstallDisplayName=Ask Claude (unofficial)
 
 [Messages]
@@ -25,7 +27,7 @@ WelcomeLabel2=This adds the Ask Claude addon to World of Warcraft: Forever and i
 [Files]
 Source: "..\dist\python\*"; DestDir: "{app}\python"; Flags: recursesubdirs ignoreversion
 Source: "..\addon\*"; DestDir: "{app}\setup\addon"; Flags: recursesubdirs ignoreversion
-Source: "..\app\ask_claude.py"; DestDir: "{app}\setup\app"; Flags: ignoreversion
+Source: "..\app\*"; DestDir: "{app}\setup\app"; Excludes: "__pycache__"; Flags: recursesubdirs ignoreversion
 Source: "..\install.py"; DestDir: "{app}\setup"; Flags: ignoreversion
 
 [Run]

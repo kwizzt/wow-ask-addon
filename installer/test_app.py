@@ -4,11 +4,11 @@ import os
 import subprocess
 import sys
 import time
-import tkinter as tk
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import ask_claude as a
+import customtkinter
 
 a.SETTINGS = os.path.join(os.environ["TEMP"], "ask-test.json")
 a.find_update = lambda: None
@@ -18,8 +18,11 @@ assert a.claude_state() == "signed out", a.claude_state()
 print("Claude Code install and sign-in check: ok")
 a.claude_state = lambda: "ready"
 asked = []
-a.ask = lambda body, *rest: asked.append(body) or "Yes, 50% better."
-root = tk.Tk()
+a.ask = lambda body, *rest: asked.append(body) or (
+    "VERDICT | Ret | UPGRADE | It is 50% better.\nVERDICT | Prot | SKIP | No shield." if "Linked" in body else "Yes.")
+root = customtkinter.CTk()
+faults = []
+root.report_callback_exception = lambda *e: faults.append(e)
 app = a.App(root)
 
 
@@ -44,16 +47,35 @@ pump(1)
 copy("my bank account")
 pump(1)
 assert not asked, "unmarked text was used"
-copy(block("Question: D\u00e9j\u00e0 vu?\nItem: Flame Wrath", 1))
+copy(block("Question: D\u00e9j\u00e0 vu?\n\nLinked item (ID 1):\nFlame Wrath\nRequires Level 51", 1))
 pump(3)
 assert len(asked) == 1, "marked text was missed"
 reply = root.clipboard_get()
-assert reply.startswith("[[WOWANS:v1:1]]") and "50% better" in reply, reply
+assert reply.startswith("[[WOWANS:v1:1]]") and "Ret: Upgrade. It is 50% better." in reply, reply
 app.paused.set(True)
 copy(block("Question: paused", 2))
 pump(1)
 app.paused.set(False)
 pump(1)
 assert len(asked) == 1, "pause did not work"
+app.theme.set("Dark")
+app.remember()
+root.geometry("+40+40")
+root.attributes("-topmost", True)
+pump(1.5)
+os.makedirs("dist", exist_ok=True)
+subprocess.run(["powershell", "-NoProfile", "-Command", """
+Add-Type -AssemblyName System.Drawing
+$b = New-Object Drawing.Bitmap 620, 760
+[Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+$b.Save("$PWD\\dist\\window.png")"""], env={k: v for k, v in os.environ.items() if k != "PSMODULEPATH"})
+app.entry.insert(0, "and for level 60?")
+app.ask_typed()
+pump(1)
+assert len(asked) == 2 and len(app.history) == 2, "follow-up failed"
+for page in ("settings", "setup", "chat"):
+    app.show_page(page)
+    pump(0.3)
+assert not faults, faults
 print("clipboard round trip, unmarked text and pause: ok")
 root.destroy()
