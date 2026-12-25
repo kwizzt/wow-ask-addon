@@ -1,7 +1,7 @@
 name: Release
+# Run by hand: Actions > Release > Run workflow. Publishes the version in the code.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -9,18 +9,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check versions and code
+      - name: Check version and code
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="$(sed -n 's/^VERSION = "\([0-9.]*\)"$/\1/p' app/ask_claude.py)"
+          test -n "$V"
           grep -qx "## Version: $V" addon/AskClaude/AskClaude.toc
-          grep -qx "VERSION = \"$V\"" app/ask_claude.py
+          grep -qx "## $V" CHANGELOG.md
           python3 -m py_compile app/ask_claude.py install.py
           sudo apt-get install -y -q lua5.1 && luac5.1 -p addon/AskClaude/AskClaude.lua
+          echo "V=$V" >> "$GITHUB_ENV"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
           git archive --prefix=AskClaude/ -o AskClaude.zip HEAD addon app install.py README.txt
           awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
-          gh release create "$GITHUB_REF_NAME" AskClaude.zip --title "$V" --notes-file notes.txt
+          gh release create "v$V" AskClaude.zip --target "$GITHUB_SHA" --title "$V" --notes-file notes.txt
