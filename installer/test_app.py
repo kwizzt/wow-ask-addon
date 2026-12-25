@@ -134,6 +134,7 @@ if len(asked) == before:
     print("missed:", app.screen.in_front(), app.screen.corner(handle), app.screen.grab(handle, 1)[:12], app.spotted.qsize())
 assert len(asked) == before + 1 and asked[-1] == question, "code on screen was missed"
 assert app.popup and app.popup.shown, "no popup"
+assert app.popup.alpha == 1.0, "the popup did not finish fading in"
 assert app.screen.in_front(), "the popup took the keyboard from the game"
 assert app.clip.stamp() == stamp, "the clipboard was changed"
 subprocess.run(["powershell", "-NoProfile", "-Command", """
@@ -165,6 +166,7 @@ assert app.popup.entry.get().lower() == "h", repr(app.popup.entry.get())
 app.popup.entry.delete(0, "end")
 shortcut()
 assert not app.popup.shown and app.screen.in_front(), "the shortcut did not hide the popup"
+assert app.popup.win.state() == "withdrawn", "the popup is still there"
 app.change_keys()
 pump(0.3)
 shortcut()

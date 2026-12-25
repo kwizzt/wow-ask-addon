@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.1
+
+- Fixed: the copied text no longer covers "Press Ctrl+C to ask" in the game.
+- The popup fades and slides in and out instead of blinking, and has rounded corners on Windows 11.
+
 ## 0.8.0
 
 - Answers open in a small window over the game, where you can keep chatting. You no longer paste them back with Ctrl+V.

@@ -913,8 +913,15 @@ local function buildCopying()
 	small:SetPoint("TOP", bigText, "BOTTOM", 0, -5)
 	small:SetText("Esc to cancel")
 
-	copyBox = newEditBox(press, COPY_WIDTH - 52)
-	copyBox:SetAlpha(0) -- the block still copies; it just isn't pretty to look at
+	-- The block still copies, but nobody needs to see it: one pixel shows, in a clear colour.
+	local area
+	copyBox, area = newEditBox(press, COPY_WIDTH - 52)
+	area:ClearAllPoints()
+	area:SetPoint("BOTTOMRIGHT", -6, 6)
+	area:SetSize(1, 1)
+	copyBox:SetAlpha(0)
+	copyBox:SetTextColor(0, 0, 0, 0)
+	copyBox:SetHighlightColor(0, 0, 0, 0)
 	copyBox:EnableMouse(false)
 	copyBox:SetScript("OnEditFocusGained", function() bigText:SetText("Press Ctrl+C to ask") end)
 	copyBox:SetScript("OnEditFocusLost", function() bigText:SetText("Click here, then press Ctrl+C") end)

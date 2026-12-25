@@ -25,7 +25,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 REPO = "kwizzt/wow-ask-addon"
 CHECK_HOURS = 6
 MODELS = ("haiku", "sonnet", "opus")   # each means the newest one your plan offers
@@ -536,7 +536,8 @@ class Popup:
         import tkinter
         self.app, ctk = app, app.ctk
         self.shown = self.used = False
-        self.timer = self.spot = self.drag = None
+        self.timer = self.spot = self.drag = self.motion = None
+        self.alpha = 0.0  # how visible it is now, from 0 to 1
         w = self.win = tkinter.Toplevel(app.root)
         w.withdraw()
         w.title("Ask Claude answer")
@@ -544,6 +545,10 @@ class Popup:
         w.attributes("-topmost", True)
         edge = ctk.CTkFrame(w, fg_color=BG, border_width=1, border_color=EDGE, corner_radius=0)
         edge.pack(fill="both", expand=True)
+        w.attributes("-alpha", 0.0)
+        w.update_idletasks()
+        if self.round_corners():
+            edge.configure(border_width=0)  # Windows draws the edge itself
         top = ctk.CTkFrame(edge, fg_color="transparent")
         top.pack(fill="x", padx=(14, 6), pady=(6, 0))
         self.title = app.label(top, "Ask Claude", bold=True)
@@ -571,6 +576,41 @@ class Popup:
         u.GetAncestor.restype = ctypes.c_void_p
         return ctypes.c_void_p(u.GetAncestor(ctypes.c_void_p(self.win.winfo_id()), 2))
 
+    def round_corners(self):
+        """Rounded corners and a soft shadow, on Windows 11."""
+        if sys.platform != "win32":
+            return False
+        try:
+            choice = ctypes.c_int(2)
+            return ctypes.windll.dwmapi.DwmSetWindowAttribute(self.handle(), 33, ctypes.byref(choice), 4) == 0
+        except OSError:
+            return False
+
+    def animate(self, target, then=None):
+        """Fade to target (0 or 1), sliding the last few pixels into or out of place."""
+        if self.motion:
+            self.win.after_cancel(self.motion)
+            self.motion = None
+        first, began, length = self.alpha, time.perf_counter(), 0.18 if target else 0.14
+        if sys.platform == "win32":  # respect "Animation effects" being off in Windows
+            wanted = ctypes.c_int(1)
+            ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(wanted), 0)
+            length = length if wanted.value else 0
+
+        def step():
+            self.motion = None
+            part = min(1.0, (time.perf_counter() - began) / length) if length else 1.0
+            self.alpha = first + (target - first) * (1 - (1 - part) ** 3)  # quick start, soft landing
+            self.win.attributes("-alpha", self.alpha)
+            if not self.drag:
+                x, y = self.place
+                self.win.geometry("+%d+%d" % (x + round((1 - self.alpha) * 18), y))
+            if part < 1:
+                self.motion = self.win.after(8, step)
+            elif then:
+                then()
+        step()
+
     def quiet(self, on):
         """While on, Windows never makes this the active window."""
         if sys.platform != "win32":
@@ -589,12 +629,15 @@ class Popup:
             scale = self.app.ctk.ScalingTracker.get_window_scaling(self.app.root)
             width, height = int(self.WIDTH * scale), int(400 * scale)
             x, y = self.spot or self.app.beside_game(width, height)
-            self.win.geometry("%dx%d+%d+%d" % (width, height, x, y))
+            self.place, self.drag = (x, y), None
+            self.win.geometry("%dx%d+%d+%d" % (width, height, x + round((1 - self.alpha) * 18), y))
             self.win.update_idletasks()
             self.quiet(True)
             self.shown, self.used = True, False
             self.win.deiconify()
             self.win.attributes("-topmost", True)
+            # Still invisible here: fade in once everything in it has been drawn.
+            self.win.after(30, lambda: self.shown and self.animate(1.0))
         self.keep()
 
     def keep(self):
@@ -629,6 +672,7 @@ class Popup:
     def move(self, event):
         if self.drag:
             self.spot = event.x_root - self.drag[0], event.y_root - self.drag[1]
+            self.place = self.spot
             self.win.geometry("+%d+%d" % self.spot)
 
     def send(self):
@@ -636,8 +680,9 @@ class Popup:
 
     def hide(self):
         self.keep()
-        self.shown = False
-        self.win.withdraw()
+        if self.shown:
+            self.shown = False
+            self.animate(0.0, self.win.withdraw)
 
     def close(self):
         self.hide()
