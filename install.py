@@ -1,0 +1,129 @@
+"""Sets up Ask Claude for the current Windows user. No administrator rights needed.
+
+Copies the addon into WoW Forever's AddOns folder, copies the app into your own
+AppData folder, and adds Desktop and Start menu shortcuts. Safe to run again to update.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FLAVOR = "_forever_"
+
+
+def candidates():
+    """Folders that may be the main World of Warcraft folder."""
+    try:
+        import winreg
+        for key in (r"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft",
+                    r"SOFTWARE\Blizzard Entertainment\World of Warcraft"):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                    path = winreg.QueryValueEx(k, "InstallPath")[0]
+                yield path
+                yield os.path.dirname(path.rstrip("\\/"))
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    for drive in "CDEFGH":
+        for sub in (r"Program Files (x86)", r"Program Files", "Games", ""):
+            yield os.path.join(drive + ":\\", sub, "World of Warcraft")
+
+
+def forever_folder(path):
+    """Accept the WoW folder, the _forever_ folder, or anything inside it."""
+    path = os.path.abspath(path)
+    while True:
+        if os.path.basename(path).lower() == FLAVOR and os.path.isdir(path):
+            return path
+        inner = os.path.join(path, FLAVOR)
+        if os.path.isdir(inner):
+            return inner
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def find_wow():
+    for path in candidates():
+        if os.path.isdir(path):
+            found = forever_folder(path)
+            if found:
+                return found
+    print("I couldn't find WoW Forever. Pick your World of Warcraft folder in the window that opens.")
+    from tkinter import Tk, filedialog
+    root = Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    chosen = filedialog.askdirectory(title="Pick your World of Warcraft folder", parent=root)
+    root.destroy()
+    return forever_folder(chosen) if chosen else None
+
+
+def install_addon(forever):
+    target = os.path.join(forever, "Interface", "AddOns", "AskClaude")
+    shutil.copytree(os.path.join(HERE, "addon", "AskClaude"), target, dirs_exist_ok=True)
+    return target
+
+
+def install_app(base):
+    target = os.path.join(base, "AskClaude")
+    os.makedirs(target, exist_ok=True)
+    shutil.copy(os.path.join(HERE, "app", "ask_claude.py"), target)
+    return os.path.join(target, "ask_claude.py")
+
+
+SHORTCUTS = """
+$shell = New-Object -ComObject WScript.Shell
+foreach ($place in 'Desktop', 'Programs') {
+  $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath($place)) 'Ask Claude.lnk'))
+  $link.TargetPath = $env:ASK_PYTHON
+  $link.Arguments = '"' + $env:ASK_SCRIPT + '"'
+  $link.WorkingDirectory = Split-Path $env:ASK_SCRIPT
+  $link.Save()
+}
+"""
+
+
+def make_shortcuts(script):
+    windowed = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    env = dict(os.environ, ASK_SCRIPT=script,
+               ASK_PYTHON=windowed if os.path.exists(windowed) else sys.executable)
+    subprocess.run(["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop';" + SHORTCUTS],
+                   env=env, check=True)
+
+
+def main():
+    if sys.platform != "win32":
+        sys.exit("This setup is for Windows.")
+    if not os.path.isdir(os.path.join(HERE, "addon")):
+        sys.exit("Unzip the whole AskClaude folder first, then run this again.")
+    problems = []
+
+    forever = find_wow()
+    if forever:
+        try:
+            print("Addon installed: " + install_addon(forever))
+        except OSError as e:
+            problems.append("The addon wasn't copied: %s" % e)
+    else:
+        problems.append("The addon wasn't copied: no %s folder found there." % FLAVOR)
+
+    script = install_app(os.environ["LOCALAPPDATA"])
+    print("App installed:   " + script)
+    try:
+        make_shortcuts(script)
+        print("Shortcuts added: Desktop and Start menu, named Ask Claude")
+    except (OSError, subprocess.CalledProcessError) as e:
+        problems.append("The shortcuts weren't made: %s\nStart the app with:  py -3 \"%s\"" % (e, script))
+
+    print("\n" + ("\n".join(problems) if problems else
+                  "All done. Restart WoW, then open Ask Claude from your desktop and press Test Claude."))
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

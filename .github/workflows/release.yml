@@ -1,0 +1,26 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check versions and code
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          grep -qx "## Version: $V" addon/AskClaude/AskClaude.toc
+          grep -qx "VERSION = \"$V\"" app/ask_claude.py
+          python3 -m py_compile app/ask_claude.py install.py
+          sudo apt-get install -y -q lua5.1 && luac5.1 -p addon/AskClaude/AskClaude.lua
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          git archive --prefix=AskClaude/ -o AskClaude.zip HEAD addon app install.py README.txt
+          awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
+          gh release create "$GITHUB_REF_NAME" AskClaude.zip --title "$V" --notes-file notes.txt

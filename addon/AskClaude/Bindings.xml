@@ -1,0 +1,8 @@
+<Bindings>
+	<Binding name="ASKCLAUDE_HOVER" category="Ask Claude">
+		AskClaude_AskHovered()
+	</Binding>
+	<Binding name="ASKCLAUDE_OPEN" category="Ask Claude">
+		AskClaude_Open()
+	</Binding>
+</Bindings>
