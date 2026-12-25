@@ -19,15 +19,19 @@ TO REMOVE: delete the AskClaude folders in AddOns and in %LOCALAPPDATA%, and
 the two Ask Claude shortcuts.
 
 USING IT
-   Item:      hover, press your key, Ctrl+C, wait for the chime,
-              click the text box, Ctrl+V.
+   Item:      hover, press your key, then Ctrl+C. The answer opens in a small
+              window over the game. Click in it to ask more.
+              Play in windowed fullscreen, or it may stay behind the game.
    Gear:      same key. It compares the item with each set saved in the
               game's Equipment Manager, such as Ret and Prot.
-   Quest item: same key. A "Quick check" line says whether a quest still needs
+   Quest item: same key. The box says right away whether a quest still needs
               it, using Questie's data. No copying needed for that part.
               Ready about 15-30 seconds after you log in.
-   Question:  type /claude, write it, Shift+click or Ctrl+click items to link
-              them, press Send, Ctrl+C, wait, Ctrl+V.
+   Question:  same key while not over an item, or type /claude. Write it,
+              Shift+click or Ctrl+click items to link them, Enter, Ctrl+C.
+   Popup:     Ctrl+Shift+Space shows or hides the answers. Questions typed
+              there use your character's details from your last question in
+              the game. Change the keys in the app's Settings.
    Bank:      tick "Send bags and bank" to include what this character has
               stored. Needs Baganator/Syndicator. Off until you tick it.
    Macro:     /claude hover    (use it from a key while hovering)
@@ -40,5 +44,5 @@ GOOD TO KNOW
    - The app asks GitHub every few hours if there is a newer version. It only
      installs one when you press Install. Type /reload in WoW afterwards.
    - Text without the addon's marker is dropped: not saved, logged or sent.
-   - Windows clipboard history (Win+V), if on, keeps questions and answers.
+   - Windows clipboard history (Win+V), if on, keeps your questions.
    - Blizzard has not approved this app. Use it at your own risk.

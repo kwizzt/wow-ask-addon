@@ -1,19 +1,14 @@
--- Ask Claude: builds a marked block of text for you to copy, and shows the
--- reply you paste back. It never touches the network or the clipboard itself.
+-- Ask Claude: builds a marked block of text for you to copy. The Ask Claude app
+-- answers it over the game. It never touches the network or the clipboard itself.
 
-BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item"
-BINDING_NAME_ASKCLAUDE_OPEN = "Open Ask Claude"
+BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item, or type"
+BINDING_NAME_ASKCLAUDE_OPEN = "Type a question"
 
 local HOVER_QUESTION = "What is this item for, and can I safely destroy or sell it? If it is left over from a quest, use the quest check below."
 local GEAR_QUESTION = "Is this an upgrade for any of my equipment sets? Give a separate verdict for each set, with what I'd gain and lose."
 local WORN_QUESTION = "Is this an upgrade over what I'm wearing? Say what I'd gain and lose."
 local MAX_LINKS = 5
 local MAX_STORED = 200 -- different items listed per bags or bank
-
-local frame, box, scroll, sendButton
-local state = "ask" -- "ask" = typing, "copy" = waiting for Ctrl+C
-local payload, body = "", ""
-local lastLink, lastLinkTime
 
 ---------------------------------------------------------------------------
 -- Text helpers
@@ -548,22 +543,24 @@ local function buildBody(question)
 end
 
 ---------------------------------------------------------------------------
--- Window
+-- The small box: type a question, or press Ctrl+C to send one.
+-- The conversation itself is in the app's window, over the game.
 ---------------------------------------------------------------------------
-local WIDTH, HEIGHT, CARD_WIDTH = 440, 540, 376
+local TYPE_WIDTH, TYPE_HEIGHT, COPY_WIDTH = 500, 152, 380
 local GOLD, WHITE, SOFT = {1, 0.82, 0}, {1, 1, 1}, {0.75, 0.72, 0.65}
-local GREEN, YELLOW, RED = {0.25, 1, 0.25}, {1, 0.9, 0.3}, {1, 0.35, 0.25}
-local VERDICTS = {Upgrade = GREEN, Sidegrade = YELLOW, Skip = RED}
+local GREEN, YELLOW = {0.25, 1, 0.25}, {1, 0.9, 0.3}
 local BOOK = "Interface\\Icons\\INV_Misc_Book_09"
-local MAX_CARDS = 60
-
-local cards, contentHeight = {}, 0
-local view, content, prompt, hint, topic
-
 local ASK_HINT = "Type a question. Shift+click or Ctrl+click an item to link it."
-local SENT_HINT = "Sent. If the app doesn't open an answer, press Send here to copy the question instead."
-local unanswered -- the last question sent by code, kept in case the app missed it
-local WAIT_HINT = "Copied. When you hear the chime, click here and press Ctrl+V."
+local SENT_HINT = "If no answer opened, press Send to copy your last question instead."
+
+local frame, typing, box, scroll, hint -- the box and its typing side
+local copying, copyBox, itemIcon, itemEdge, itemName, asked, checkCard, checkHead, checkText, press, bigText
+local payload = ""
+local fromTyping = false -- whether Esc goes back to a typed question
+local unanswered -- the last question sent by code on screen, in case the app missed it
+local lastLink, lastLinkTime
+
+local function complain(text) UIErrorsFrame:AddMessage(text, 1, 0.1, 0.1) end
 
 -- The choices the app accepts. Nothing picked means the app's own settings apply.
 local MODELS = {{"haiku", "Haiku"}, {"sonnet", "Sonnet"}, {"opus", "Opus"}}
@@ -589,257 +586,127 @@ local function choiceLine()
 	return #out > 0 and ("Options: " .. table.concat(out, " ") .. "\n") or ""
 end
 
--- The strip beside the portrait says what is happening; the cards name the item.
-local function setStatus(text, color)
-	color = color or GOLD
-	topic:SetText(text)
-	topic:SetTextColor(color[1], color[2], color[3])
-end
-
-local function complain(text) UIErrorsFrame:AddMessage(text, 1, 0.1, 0.1) end
-
--- The big instruction only shows while waiting for Ctrl+C, the hint only over an empty box.
-local function refreshHint()
-	local copying = state == "copy"
-	prompt:SetShown(copying)
-	box:SetAlpha(copying and 0 or 1) -- the block still copies; it just isn't pretty to look at
-	hint:SetShown(not copying and box:GetText() == "")
-end
+local function paint(text, color) text:SetTextColor(color[1], color[2], color[3]) end
 
 local function itemLook(link)
 	local id = idOf(link)
 	local icon = id and try(C_Item and C_Item.GetItemIconByID, id)
 	local quality = try(C_Item and C_Item.GetItemQualityByID, link)
 	local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
-	return icon, color and {color.r, color.g, color.b} or WHITE
+	return icon or BOOK, color and {color.r, color.g, color.b} or WHITE
 end
 
----------------------------------------------------------------------------
--- Cards in the message list
----------------------------------------------------------------------------
-local function newCard()
-	local card = CreateFrame("Frame", nil, content, "TooltipBackdropTemplate")
-	card:SetWidth(CARD_WIDTH)
-	card.y = 10
-	return card
-end
-
-local function addText(card, text, font, color, left, width)
-	local fs = card:CreateFontString(nil, "OVERLAY", font)
-	left = left or 12
-	fs:SetPoint("TOPLEFT", left, -card.y)
-	fs:SetWidth(width or (CARD_WIDTH - left - 12))
-	fs:SetJustifyH("LEFT")
-	fs:SetSpacing(2)
-	fs:SetTextColor(color[1], color[2], color[3])
-	fs:SetText(text)
-	return fs, fs:GetStringHeight()
-end
-
-local function addLine(card)
-	local line = card:CreateTexture(nil, "ARTWORK")
-	line:SetColorTexture(1, 0.82, 0, 0.18)
-	line:SetPoint("TOPLEFT", 10, -card.y)
-	line:SetSize(CARD_WIDTH - 20, 1)
-	card.y = card.y + 8
-end
-
-local function addIcon(card, texture, size, border)
-	local icon = card:CreateTexture(nil, "ARTWORK")
-	icon:SetPoint("TOPLEFT", 12, -card.y)
-	icon:SetSize(size, size)
-	icon:SetTexture(texture)
-	icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-	if border then
-		local edge = card:CreateTexture(nil, "OVERLAY")
-		edge:SetPoint("TOPLEFT", icon, -1, 1)
-		edge:SetPoint("BOTTOMRIGHT", icon, 1, -1)
-		edge:SetTexture("Interface\\Common\\WhiteIconFrame")
-		edge:SetVertexColor(border[1], border[2], border[3])
-	end
-end
-
-local function finishCard(card)
-	card:SetHeight(card.y + 4)
-	card:SetPoint("TOPLEFT", content, 0, -contentHeight)
-	contentHeight = contentHeight + card.y + 4 + 8
-	cards[#cards + 1] = card
-	if #cards > MAX_CARDS then -- drop the oldest and close the gap
-		local old = table.remove(cards, 1)
-		old:Hide()
-		contentHeight = 0
-		for _, c in ipairs(cards) do
-			c:SetPoint("TOPLEFT", content, 0, -contentHeight)
-			contentHeight = contentHeight + c.y + 4 + 8
-		end
-	end
-	content:SetHeight(math.max(contentHeight, 1))
-	C_Timer.After(0, function() view:SetVerticalScroll(view:GetVerticalScrollRange() or 0) end)
-end
-
-local function questionCard(question)
-	local card = newCard()
+-- Icon, colour, name and short wording for the top of the box.
+local function headline(question)
 	local link = question:match("|H(item:.-)|h")
-	local words = trim(plain(question))
-	if link then
-		local icon, color = itemLook(link)
-		local name = question:match("|Hitem:.-|h%[?(.-)%]?|h") or "?"
-		-- The item heads the card, so leave it out of the sentence below.
-		local rest = trim((question:gsub("|c[^|]*|Hitem:.-|h.-|h|r", "", 1)))
-		words = trim(plain(rest))
-		if words:find(GEAR_QUESTION, 1, true) then words = "Is this an upgrade for my sets?"
-		elseif words:find(WORN_QUESTION, 1, true) then words = "Is this an upgrade?"
-		elseif words:find(HOVER_QUESTION, 1, true) then words = "What is this for, and can I get rid of it?" end
-		addIcon(card, icon or BOOK, 36, color)
-		local _, h = addText(card, name, "GameFontNormalMed2", color, 58)
-		card.y = card.y + h + 4
-		_, h = addText(card, words, "GameFontHighlight", SOFT, 58)
-		card.y = math.max(card.y + h, 46) + 8
-		card:EnableMouse(true)
-		card:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetHyperlink(link)
-			GameTooltip:Show()
-		end)
-		card:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		frame:SetPortraitToAsset(icon or BOOK)
-	else
-		local _, h = addText(card, "You", "GameFontNormal", GOLD)
-		card.y = card.y + h + 4
-		_, h = addText(card, words, "ChatFontNormal", WHITE)
-		card.y = card.y + h + 8
-	end
-	finishCard(card)
+	if not link then return BOOK, GOLD, "Your question", trim(plain(question)) end
+	local icon, color = itemLook(link)
+	local name = question:match("|Hitem:.-|h%[?(.-)%]?|h") or "?"
+	-- The item is named above, so leave it out of the wording.
+	local words = trim(plain(trim((question:gsub("|c[^|]*|Hitem:.-|h.-|h|r", "", 1)))))
+	if words:find(GEAR_QUESTION, 1, true) then words = "Is this an upgrade for my sets?"
+	elseif words:find(WORN_QUESTION, 1, true) then words = "Is this an upgrade?"
+	elseif words:find(HOVER_QUESTION, 1, true) then words = "What is this for, and can I get rid of it?" end
+	return icon, color, name, words
 end
 
-local function quickCard(verdict)
-	local color = verdict:find("^KEEP") and YELLOW or verdict:find("^PROBABLY SAFE") and GREEN or WHITE
-	local head, rest = verdict:match("^([%u%s]+)%.%s*(.*)$")
-	local card = newCard()
-	local _, h = addText(card, "Quick check", "GameFontNormalSmall", GOLD)
-	card.y = card.y + h + 4
-	if head then
-		head = head:sub(1, 1) .. head:sub(2):lower()
-		_, h = addText(card, head, "GameFontNormalMed2", color)
-		card.y = card.y + h + 3
-	end
-	_, h = addText(card, head and rest or verdict, "ChatFontNormal", WHITE)
-	card.y = card.y + h + 8
-	finishCard(card)
+local function refreshHint()
+	local missed = unanswered and GetTime() - unanswered.time < 120
+	hint:SetText(missed and SENT_HINT or ASK_HINT)
+	hint:SetShown(box:GetText() == "")
 end
 
-local function answerCard(text)
-	local icons = {}
-	for _, set in ipairs(equipmentSets()) do icons[set.name] = set.icon end
-	local card, first = newCard(), true
-	local _, h = addText(card, "Claude", "GameFontNormal", GOLD)
-	card.y = card.y + h + 6
-	local rest = {}
-	for line in (text .. "\n"):gmatch("(.-)\n") do
-		local set, word, reason = line:match("^(.-): (%a+)%. (.+)$")
-		if set and VERDICTS[word] then
-			if not first then addLine(card) end
-			first = false
-			addIcon(card, icons[set] or BOOK, 28)
-			local _, top = addText(card, set, "GameFontNormal", GOLD, 50, 180)
-			local mark = card:CreateFontString(nil, "OVERLAY", "GameFontNormalMed2")
-			mark:SetPoint("TOPRIGHT", -14, -card.y)
-			mark:SetText(word)
-			mark:SetTextColor(unpack(VERDICTS[word]))
-			card.y = card.y + top + 4
-			_, h = addText(card, reason, "ChatFontNormal", WHITE, 50)
-			card.y = card.y + math.max(h, 14) + 8
-		else
-			rest[#rest + 1] = line
-		end
-	end
-	local other = trim(table.concat(rest, "\n"))
-	if other ~= "" then
-		if not first then addLine(card) end
-		_, h = addText(card, other, "ChatFontNormal", WHITE)
-		card.y = card.y + h + 8
-	end
-	finishCard(card)
-end
-
----------------------------------------------------------------------------
--- Asking and answering
----------------------------------------------------------------------------
-local function toAsk(message)
-	state, payload, body = "ask", "", ""
-	setStatus("Items, quests and gear")
-	box:SetText("")
-	sendButton:SetText("Send")
-	hint:SetText(message or ASK_HINT)
+local function showTyping()
+	copying:Hide()
+	typing:Show()
+	frame:SetSize(TYPE_WIDTH, TYPE_HEIGHT)
+	frame:Show()
 	refreshHint()
+	-- Wait a frame so the key itself isn't typed into the box.
+	C_Timer.After(0, function() if typing:IsShown() then box:SetFocus() end end)
 end
 
 local function selectPayload()
-	box:SetText(payload)
-	box:SetFocus()
-	box:SetCursorPosition(0)
-	box:HighlightText()
-	refreshHint()
+	copyBox:SetText(payload)
+	copyBox:SetFocus()
+	copyBox:SetCursorPosition(0)
+	copyBox:HighlightText()
 end
 
-local function send()
-	if state == "copy" then selectPayload() return end
-	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
-	local question = box:GetText()
-	if trim(plain(question)) == "" and unanswered then
-		state, payload, body = "copy", unanswered.payload, unanswered.body
-		unanswered = nil
-		setStatus("Question ready")
-		sendButton:SetText("Select again")
-		selectPayload()
-		return
+local function showCopy(question, verdict, typed)
+	fromTyping = typed
+	local icon, color, name, words = headline(question)
+	itemIcon:SetTexture(icon)
+	itemEdge:SetVertexColor(color[1], color[2], color[3])
+	itemName:SetText(name)
+	paint(itemName, color)
+	asked:SetText(words)
+	local y = 16 + math.max(40, itemName:GetStringHeight() + 3 + asked:GetStringHeight()) + 12
+
+	checkCard:SetShown(verdict ~= nil)
+	if verdict then
+		local head, rest = verdict:match("^([%u%s]+)%.%s*(.*)$")
+		head = head and head:sub(1, 1) .. head:sub(2):lower() or "Quick check"
+		checkHead:SetText(head)
+		paint(checkHead, verdict:find("^KEEP") and YELLOW or verdict:find("^PROBABLY SAFE") and GREEN or WHITE)
+		checkText:SetText(rest or verdict)
+		local height = 10 + checkHead:GetStringHeight() + 3 + checkText:GetStringHeight() + 10
+		checkCard:SetHeight(height)
+		checkCard:SetPoint("TOPLEFT", 16, -y)
+		y = y + height + 10
 	end
-	if trim(plain(question)) == "" then complain("Type a question first.") return end
-	quickCheck = nil
-	body = buildBody(question)
-	payload = wrap(newID(), choiceLine() .. body)
-	hovered, unanswered = nil, nil
-	questionCard(question)
-	if quickCheck then quickCard(quickCheck) end
-	if AskClaudeDB.screen and showCode(payload) then
-		unanswered = {payload = payload, body = body}
-		toAsk(SENT_HINT)
-		setStatus("Waiting for the answer")
-		box:ClearFocus()
-		return
-	end
-	state = "copy"
-	setStatus("Question ready")
-	sendButton:SetText("Select again")
+	press:SetPoint("TOPLEFT", 16, -y)
+	frame:SetSize(COPY_WIDTH, y + 60 + 16)
+
+	typing:Hide()
+	copying:Show()
+	frame:Show()
 	selectPayload()
 end
 
--- A changed choice also applies to a question that hasn't been copied yet.
-local function pick(key, value)
-	AskClaudeDB[key] = value
-	if state == "copy" then
-		payload = wrap(newID(), choiceLine() .. body)
-		selectPayload()
+local function ask(question, typed)
+	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
+	quickCheck = nil
+	payload = wrap(newID(), choiceLine() .. buildBody(question))
+	hovered, unanswered = nil, nil
+	if AskClaudeDB.screen and showCode(payload) then
+		unanswered = {question = question, payload = payload, verdict = quickCheck, time = GetTime()}
+		if quickCheck then DEFAULT_CHAT_FRAME:AddMessage("Ask Claude quick check: " .. quickCheck, 1, 0.82, 0) end
+		box:SetText("")
+		frame:Hide()
+		return
+	end
+	showCopy(question, quickCheck, typed)
+end
+
+local function send()
+	local question = box:GetText()
+	if trim(plain(question)) ~= "" then
+		ask(question, true)
+	elseif unanswered then
+		payload = unanswered.payload
+		showCopy(unanswered.question, unanswered.verdict, false)
+		unanswered = nil
+	else
+		complain("Type a question first.")
 	end
 end
 
--- Returns true if the box holds a reply, complete or still arriving.
-local function readReply(text)
-	text = text:gsub("\r", "")
-	local start = text:find("[[WOWANS:v1:", 1, true)
-	if not start then return false end
-	local reply = text:sub(start):match("^%[%[WOWANS:v1:%d+%]%]\n?(.-)\n?%[%[/WOWANS%]%]")
-	if not reply then return true end
-	unanswered = nil
-	answerCard(trim(reply:gsub("||", "/"):gsub("|", "/")))
-	toAsk()
-	setStatus("Answer ready", GREEN)
-	box:ClearFocus()
-	return true
+local function cancelCopy()
+	payload = ""
+	copyBox:SetText("")
+	if fromTyping then showTyping() else frame:Hide() end
+end
+
+local function copied()
+	payload = ""
+	copyBox:SetText("")
+	if fromTyping then box:SetText("") end
+	frame:Hide()
 end
 
 local function insertLink(link)
-	if not (box and frame:IsShown() and box:HasFocus() and state == "ask" and usable(link)) then return end
+	if not (box and frame:IsShown() and typing:IsShown() and box:HasFocus() and usable(link)) then return end
 	if link == lastLink and GetTime() == lastLinkTime then return end
 	lastLink, lastLinkTime = link, GetTime()
 	box:Insert(link .. " ")
@@ -854,82 +721,50 @@ local function insertLink(link)
 end
 
 ---------------------------------------------------------------------------
--- The window, made from the game's own templates
+-- Building the box, from the game's own templates
 ---------------------------------------------------------------------------
-local function build()
-	frame = CreateFrame("Frame", "AskClaudeFrame", UIParent, "PortraitFrameTemplate")
-	frame:Hide()
-	frame:SetSize(WIDTH, HEIGHT)
-	local p = AskClaudeDB.pos
-	if p then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("CENTER") end
-	frame:SetFrameStrata("HIGH")
-	frame:SetToplevel(true)
-	frame:SetClampedToScreen(true)
-	frame:SetTitle("Ask Claude")
-	frame:SetPortraitToAsset(BOOK)
-	frame:SetMovable(true)
-	frame:EnableMouse(true)
-	frame:RegisterForDrag("LeftButton")
-	frame:SetScript("OnDragStart", frame.StartMoving)
-	frame:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		local a, _, b, x, y = self:GetPoint()
-		AskClaudeDB.pos = {a, b, x, y}
-	end)
-	frame:HookScript("OnShow", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_OPEN) end)
-	frame:HookScript("OnHide", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_CLOSE) end)
-	tinsert(UISpecialFrames, "AskClaudeFrame")
+local function newText(parent, font, color, width)
+	local text = parent:CreateFontString(nil, "OVERLAY", font)
+	text:SetJustifyH("LEFT")
+	if width then text:SetWidth(width) end
+	if color then paint(text, color) end
+	return text
+end
 
-	topic = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-	topic:SetPoint("TOPLEFT", 66, -32)
-	topic:SetPoint("TOPRIGHT", -14, -32)
-	topic:SetJustifyH("LEFT")
-	topic:SetWordWrap(false)
+-- An edit box inside a scroll frame, so long text can't spill out.
+local function newEditBox(parent, width)
+	local area = CreateFrame("ScrollFrame", nil, parent)
+	area:SetPoint("TOPLEFT", 10, -9)
+	area:SetPoint("BOTTOMRIGHT", -10, 9)
+	local edit = CreateFrame("EditBox", nil, area)
+	edit:SetMultiLine(true)
+	edit:SetAutoFocus(false)
+	edit:SetFontObject(ChatFontNormal)
+	edit:SetWidth(width)
+	edit:SetMaxBytes(0)
+	edit:SetMaxLetters(0)
+	area:SetScrollChild(edit)
+	return edit, area
+end
 
-	local list = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-	list:SetPoint("TOPLEFT", 10, -62)
-	list:SetPoint("BOTTOMRIGHT", -8, 128)
-	view = CreateFrame("ScrollFrame", nil, list, "ScrollFrameTemplate")
-	view:SetPoint("TOPLEFT", 8, -8)
-	view:SetPoint("BOTTOMRIGHT", -28, 8)
-	content = CreateFrame("Frame", nil, view)
-	content:SetSize(CARD_WIDTH, 1)
-	view:SetScrollChild(content)
+local function buildTyping()
+	typing = CreateFrame("Frame", nil, frame)
+	typing:SetAllPoints()
+	local title = newText(typing, "GameFontNormalMed2", GOLD)
+	title:SetPoint("TOPLEFT", 18, -14)
+	title:SetText("Ask Claude")
 
-	local holder = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-	holder:SetPoint("BOTTOMLEFT", 10, 40)
-	holder:SetPoint("BOTTOMRIGHT", -8, 40)
-	holder:SetHeight(82)
+	local holder = CreateFrame("Frame", nil, typing, "InsetFrameTemplate")
+	holder:SetPoint("TOPLEFT", 16, -36)
+	holder:SetPoint("TOPRIGHT", -16, -36)
+	holder:SetHeight(66)
 	holder:EnableMouse(true)
-
-	scroll = CreateFrame("ScrollFrame", nil, holder)
-	scroll:SetPoint("TOPLEFT", 10, -9)
-	scroll:SetPoint("BOTTOMRIGHT", -10, 9)
-	box = CreateFrame("EditBox", nil, scroll)
-	box:SetMultiLine(true)
-	box:SetAutoFocus(false)
-	box:SetFontObject(ChatFontNormal)
-	box:SetWidth(WIDTH - 40)
-	box:SetMaxBytes(0)
-	box:SetMaxLetters(0)
-	scroll:SetScrollChild(box)
-	holder:SetScript("OnMouseDown", function()
-		if state == "copy" then selectPayload() else box:SetFocus() end
-	end)
-
+	box, scroll = newEditBox(holder, TYPE_WIDTH - 52)
+	holder:SetScript("OnMouseDown", function() box:SetFocus() end)
 	hint = holder:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 	hint:SetPoint("TOPLEFT", 12, -11)
 	hint:SetPoint("TOPRIGHT", -12, -11)
 	hint:SetJustifyH("LEFT")
-
-	prompt = CreateFrame("Frame", nil, holder)
-	prompt:SetAllPoints()
-	local big = prompt:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-	big:SetPoint("CENTER", 0, 9)
-	big:SetText("Press Ctrl+C to ask")
-	local small = prompt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	small:SetPoint("TOP", big, "BOTTOM", 0, -6)
-	small:SetText("Esc to cancel")
 
 	box:SetScript("OnCursorChanged", function(_, _, y, _, height)
 		local top, seen = scroll:GetVerticalScroll(), scroll:GetHeight()
@@ -942,65 +777,42 @@ local function build()
 	box:SetScript("OnEnterPressed", function(self)
 		if IsShiftKeyDown() then self:Insert("\n") else send() end
 	end)
-	box:SetScript("OnEscapePressed", function(self)
-		if state == "copy" then toAsk() end
-		self:ClearFocus()
-	end)
-	box:SetScript("OnTextChanged", function(self, userInput)
-		if not userInput then return end
-		if readReply(self:GetText()) then return end
-		if state == "copy" then selectPayload() end -- keep the block intact
-		refreshHint()
-	end)
-	box:SetScript("OnMouseUp", function() if state == "copy" then selectPayload() end end)
-	box:SetScript("OnKeyDown", function(_, key)
-		if key == "C" and IsControlKeyDown() and state == "copy" then
-			local sent = payload
-			C_Timer.After(0.2, function() -- let the game finish copying first
-				if state == "copy" and payload == sent then
-					toAsk(WAIT_HINT)
-					setStatus("Waiting for the answer")
-					box:ClearFocus()
-				end
-			end)
-		end
-	end)
+	box:SetScript("OnEscapePressed", function() frame:Hide() end)
+	box:SetScript("OnTextChanged", refreshHint)
 
-	local check = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+	local check = CreateFrame("CheckButton", nil, typing, "UICheckButtonTemplate")
 	check:SetSize(24, 24)
-	check:SetPoint("BOTTOMLEFT", 10, 10)
+	check:SetPoint("BOTTOMLEFT", 14, 13)
 	check:SetChecked(AskClaudeDB.storage and true or false)
 	check:SetScript("OnClick", function(self)
 		AskClaudeDB.storage = self:GetChecked() and true or false
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 	end)
-	local label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	local label = newText(typing, "GameFontNormalSmall")
 	label:SetPoint("LEFT", check, "RIGHT", 2, 0)
 	label:SetText("Send bags and bank")
 
-	sendButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	sendButton:SetSize(104, 24)
-	sendButton:SetPoint("BOTTOMRIGHT", -8, 10)
-	sendButton:SetScript("OnClick", send)
+	local button = CreateFrame("Button", nil, typing, "UIPanelButtonTemplate")
+	button:SetSize(90, 24)
+	button:SetPoint("BOTTOMRIGHT", -16, 14)
+	button:SetText("Send")
+	button:SetScript("OnClick", send)
 
-	local menu = CreateFrame("DropdownButton", nil, frame, "WowStyle1DropdownTemplate")
+	local menu = CreateFrame("DropdownButton", nil, typing, "WowStyle1DropdownTemplate")
 	menu:SetWidth(150)
-	menu:SetPoint("RIGHT", sendButton, "LEFT", -8, 0)
+	menu:SetPoint("RIGHT", button, "LEFT", -8, 0)
 	menu:SetSelectionText(choiceText)
 	menu:SetupMenu(function(_, root)
 		root:CreateRadio("Use the app's settings", function()
 			return not (AskClaudeDB.model or AskClaudeDB.effort)
-		end, function()
-			AskClaudeDB.effort = nil
-			pick("model", nil)
-		end)
+		end, function() AskClaudeDB.model, AskClaudeDB.effort = nil, nil end)
 		for _, group in ipairs({{"Model", "model", MODELS}, {"Thinking effort", "effort", EFFORTS}}) do
 			local title, key, list = unpack(group)
 			root:CreateDivider()
 			root:CreateTitle(title)
 			for _, choice in ipairs(list) do
 				root:CreateRadio(choice[2], function(v) return AskClaudeDB[key] == v end,
-					function(v) pick(key, v) end, choice[1])
+					function(v) AskClaudeDB[key] = v end, choice[1])
 			end
 		end
 		root:CreateDivider()
@@ -1008,18 +820,101 @@ local function build()
 		root:CreateCheckbox("Send without copying (test)", function() return AskClaudeDB.screen end,
 			function() AskClaudeDB.screen = not AskClaudeDB.screen end)
 	end)
-	toAsk()
+end
+
+local function buildCopying()
+	copying = CreateFrame("Frame", nil, frame)
+	copying:SetAllPoints()
+	copying:Hide()
+	itemIcon = copying:CreateTexture(nil, "ARTWORK")
+	itemIcon:SetPoint("TOPLEFT", 18, -16)
+	itemIcon:SetSize(38, 38)
+	itemIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	itemEdge = copying:CreateTexture(nil, "OVERLAY")
+	itemEdge:SetPoint("TOPLEFT", itemIcon, -1, 1)
+	itemEdge:SetPoint("BOTTOMRIGHT", itemIcon, 1, -1)
+	itemEdge:SetTexture("Interface\\Common\\WhiteIconFrame")
+	local width = COPY_WIDTH - 68 - 16
+	itemName = newText(copying, "GameFontNormalMed2", WHITE, width)
+	itemName:SetPoint("TOPLEFT", 68, -17)
+	asked = newText(copying, "GameFontHighlight", SOFT, width)
+	asked:SetPoint("TOPLEFT", itemName, "BOTTOMLEFT", 0, -3)
+	asked:SetMaxLines(3)
+
+	checkCard = CreateFrame("Frame", nil, copying, "TooltipBackdropTemplate")
+	checkCard:SetWidth(COPY_WIDTH - 32)
+	checkHead = newText(checkCard, "GameFontNormalMed2", WHITE, COPY_WIDTH - 56)
+	checkHead:SetPoint("TOPLEFT", 12, -10)
+	checkText = newText(checkCard, "ChatFontNormal", WHITE, COPY_WIDTH - 56)
+	checkText:SetPoint("TOPLEFT", checkHead, "BOTTOMLEFT", 0, -3)
+
+	press = CreateFrame("Frame", nil, copying, "InsetFrameTemplate")
+	press:SetSize(COPY_WIDTH - 32, 60)
+	press:EnableMouse(true)
+	press:SetScript("OnMouseDown", selectPayload)
+	bigText = press:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	bigText:SetPoint("CENTER", 0, 8)
+	local small = press:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	small:SetPoint("TOP", bigText, "BOTTOM", 0, -5)
+	small:SetText("Esc to cancel")
+
+	copyBox = newEditBox(press, COPY_WIDTH - 52)
+	copyBox:SetAlpha(0) -- the block still copies; it just isn't pretty to look at
+	copyBox:EnableMouse(false)
+	copyBox:SetScript("OnEditFocusGained", function() bigText:SetText("Press Ctrl+C to ask") end)
+	copyBox:SetScript("OnEditFocusLost", function() bigText:SetText("Click here, then press Ctrl+C") end)
+	copyBox:SetScript("OnEscapePressed", cancelCopy)
+	copyBox:SetScript("OnTextChanged", function(_, userInput)
+		if userInput and payload ~= "" then selectPayload() end -- keep the block intact
+	end)
+	copyBox:SetScript("OnKeyDown", function(_, key)
+		if key ~= "C" or not IsControlKeyDown() or payload == "" then return end
+		local sent = payload
+		C_Timer.After(0.2, function() -- let the game finish copying first
+			if payload == sent then copied() end
+		end)
+	end)
+end
+
+local function build()
+	frame = CreateFrame("Frame", "AskClaudeFrame", UIParent)
+	frame:Hide()
+	CreateFrame("Frame", nil, frame, "DialogBorderDarkTemplate"):SetAllPoints()
+	local spot = AskClaudeDB.spot
+	if spot then
+		frame:SetPoint("TOP", UIParent, "BOTTOMLEFT", spot[1], spot[2])
+	else
+		frame:SetPoint("TOP", 0, -170)
+	end
+	frame:SetFrameStrata("DIALOG")
+	frame:SetToplevel(true)
+	frame:SetClampedToScreen(true)
+	frame:SetMovable(true)
+	frame:EnableMouse(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", frame.StartMoving)
+	frame:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		-- Remember the top middle, so both sizes of the box open in the same place.
+		local x, y = self:GetCenter(), self:GetTop()
+		AskClaudeDB.spot = {x, y}
+		self:ClearAllPoints()
+		self:SetPoint("TOP", UIParent, "BOTTOMLEFT", x, y)
+	end)
+	frame:SetScript("OnShow", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_OPEN) end)
+	frame:SetScript("OnHide", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_CLOSE) end)
+	tinsert(UISpecialFrames, "AskClaudeFrame")
+	buildTyping()
+	buildCopying()
 end
 
 function AskClaude_Open()
 	if not frame then build() end
-	frame:Show()
-	-- Wait a frame so the hotkey itself isn't typed into the box.
-	C_Timer.After(0, function() box:SetFocus() end)
+	showTyping()
 end
 
+-- One key for both: over an item it asks about it, anywhere else you can type.
 function AskClaude_AskHovered()
-	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
 	local link
 	if TooltipUtil and TooltipUtil.GetDisplayedItem then
 		local _, l = try(TooltipUtil.GetDisplayedItem, GameTooltip)
@@ -1029,10 +924,7 @@ function AskClaude_AskHovered()
 		local _, l = try(GameTooltip.GetItem, GameTooltip)
 		link = l
 	end
-	if not (usable(link) and GameTooltip:IsShown()) then
-		complain("Hover over an item first.")
-		return
-	end
+	if not (usable(link) and GameTooltip:IsShown()) then AskClaude_Open() return end
 	local lines = {}
 	for i = 2, try(GameTooltip.NumLines, GameTooltip) or 0 do
 		local left = _G["GameTooltipTextLeft" .. i]
@@ -1040,16 +932,13 @@ function AskClaude_AskHovered()
 		if text and text ~= "" then lines[#lines + 1] = text end
 	end
 	if not frame then build() end
-	frame:Show()
 	C_Timer.After(0, function()
-		toAsk()
 		hovered = {id = idOf(link), lines = lines}
 		local question = HOVER_QUESTION
 		if slotsFor(link) then
 			question = #equipmentSets() > 0 and GEAR_QUESTION or WORN_QUESTION
 		end
-		box:SetText(link .. " " .. question)
-		send()
+		ask(link .. " " .. question, false)
 	end)
 end
 
@@ -1062,6 +951,7 @@ loader:SetScript("OnEvent", function(self, _, name)
 	if name ~= "AskClaude" then return end
 	self:UnregisterEvent("ADDON_LOADED")
 	AskClaudeDB = AskClaudeDB or {}
+	AskClaudeDB.pos = nil -- where the old, bigger window was
 	-- Give Questie time to finish its own startup first.
 	C_Timer.After(15, buildQuestIndex)
 	-- Shift+click. Either name may be the one the game uses.

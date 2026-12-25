@@ -50,8 +50,11 @@ assert not asked, "unmarked text was used"
 copy(block("Question: D\u00e9j\u00e0 vu?\n\nLinked item (ID 1):\nFlame Wrath\nRequires Level 51", 1))
 pump(3)
 assert len(asked) == 1, "marked text was missed"
-reply = root.clipboard_get()
-assert reply.startswith("[[WOWANS:v1:1]]") and "Ret: Upgrade. It is 50% better." in reply, reply
+assert "WOWASK" in root.clipboard_get(), "the answer replaced what was copied"
+assert app.popup.shown, "no popup for a copied question"
+app.copy_last()
+assert "Ret: Upgrade. It is 50% better." in root.clipboard_get(), root.clipboard_get()
+app.popup.hide()
 app.paused.set(True)
 copy(block("Question: paused", 2))
 pump(1)
@@ -146,6 +149,29 @@ assert asked[-1] == "Question: and at 60?" and app.popup.shown, "follow-up in th
 app.popup.close()
 pump(0.5)
 assert app.screen.in_front(), "closing the popup did not return to the game"
+
+
+def shortcut():  # Ctrl+Shift+Space, as a person would press it
+    for key, up in ((0x11, 0), (0x10, 0), (0x20, 0), (0x20, 2), (0x10, 2), (0x11, 2)):
+        user.keybd_event(key, 0, up, 0)
+    pump(1)
+
+
+shortcut()
+assert app.popup.shown and app.popup.active() and not app.screen.in_front(), "the shortcut did not open the popup"
+user.keybd_event(0x48, 0, 0, 0), user.keybd_event(0x48, 0, 2, 0)  # an H, typed without clicking first
+pump(0.5)
+assert app.popup.entry.get().lower() == "h", repr(app.popup.entry.get())
+app.popup.entry.delete(0, "end")
+shortcut()
+assert not app.popup.shown and app.screen.in_front(), "the shortcut did not hide the popup"
+app.change_keys()
+pump(0.3)
+shortcut()
+assert not app.popup.shown and a.keys_name(app.keys) == "Ctrl+Shift+Space", (app.popup.shown, app.keys)
+pump(0.3)
+assert "Shows" in app.keys_note.cget("text"), app.keys_note.cget("text")
+print("shortcut: ok")
 game.kill()
 assert not faults, faults
 print("code on screen, popup, follow-up and setting off: ok")

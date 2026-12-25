@@ -2,15 +2,18 @@
 
 ## 0.8.0
 
-- Test: send questions without copying. Turn on Watch the game in the app's Settings, and "Send without copying" in the game window's menu. The app reads a code the addon shows in the corner of the game and opens the answer in a small window over it, where you can keep chatting. Off by default.
+- Answers open in a small window over the game, where you can keep chatting. You no longer paste them back with Ctrl+V.
+- Ctrl+Shift+Space shows or hides that window. You can change the keys in Settings.
+- A small box replaces the big in-game window. One key does both jobs: over an item it asks about it, and anywhere else you can type a question.
+- Questions you type in the app include your character's details from your last question in the game.
+- Test, off by default: send questions without copying. Turn on Watch the game in the app's Settings, and "Send without copying" in the in-game box's menu. The app then reads a code the addon shows in the corner of the game.
 
 ## 0.7.0
 
 - A new look, with dark and light themes.
 - Gear answers show a verdict for each of your sets.
 - You can type follow-up questions in the app.
-- The in-game window now looks like part of WoW, with item icons and verdict cards.
-- You can pick the model and thinking effort in the game window. Until you do, the app's settings apply.
+- You can pick the model and thinking effort in the game. Until you do, the app's settings apply.
 
 ## 0.6.0
 

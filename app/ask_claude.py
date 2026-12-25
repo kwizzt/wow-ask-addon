@@ -1,7 +1,7 @@
 """Ask Claude companion for the WoW addon. Uses customtkinter (in lib) for its window.
 
 Watches the clipboard for blocks made by the addon, asks Claude Code, and puts
-the answer back on the clipboard. If you turn on Watch the game, it also looks at
+the answer in a small window over the game. If you turn on Watch the game, it also looks at
 the top left corner of the WoW window for the addon's code. Pictures are never
 saved or sent. It does not read the game's memory or files, and does not send it
 any input. Unmarked clipboard text is dropped at once: never saved, logged or sent. It also asks GitHub whether a newer version
@@ -30,7 +30,8 @@ REPO = "kwizzt/wow-ask-addon"
 CHECK_HOURS = 6
 MODELS = ("haiku", "sonnet", "opus")   # each means the newest one your plan offers
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-DEFAULTS = {"model": "sonnet", "effort": "medium", "theme": "Match Windows", "watch": False}
+DEFAULTS = {"model": "sonnet", "effort": "medium", "theme": "Match Windows", "watch": False,
+            "keys": [6, 0x20]}  # Ctrl+Shift+Space: see keys_name
 SETTINGS = os.path.join(HERE, "settings.json")
 TIMEOUT = 180         # seconds
 HISTORY = 3           # earlier exchanges sent along, so follow-ups work
@@ -50,6 +51,22 @@ SYSTEM = (
 ASK = re.compile(r"\A\[\[WOWASK:v1:(\d{1,20}):(\d{1,6}):([0-9a-f]{4})\]\]\n(.*)\n\[\[/WOWASK\]\]\s*\Z", re.S)
 
 
+KEY_NAMES = {0x20: "Space", 0x09: "Tab", 0x0D: "Enter", 0x2D: "Insert", 0x24: "Home", 0x23: "End", 0xC0: "`"}
+KEY_NAMES.update({n: chr(n) for n in (*range(0x30, 0x3A), *range(0x41, 0x5B))})
+KEY_NAMES.update({0x60 + n: "Num %d" % n for n in range(10)})
+KEY_NAMES.update({0x70 + n: "F%d" % (n + 1) for n in range(24)})
+
+
+def keys_name(keys):
+    """Text for [held keys, key], or None if it can't be used. Held keys: 1 Alt, 2 Ctrl, 4 Shift."""
+    if not (isinstance(keys, list) and len(keys) == 2 and all(type(k) is int for k in keys)):
+        return None
+    held, key = keys
+    if key not in KEY_NAMES or not 0 <= held <= 7 or not (held & 3 or 0x70 <= key <= 0x87):
+        return None
+    return "+".join([n for bit, n in ((2, "Ctrl"), (1, "Alt"), (4, "Shift")) if held & bit] + [KEY_NAMES[key]])
+
+
 def load_settings():
     """Saved menu choices, ignoring anything missing or invalid."""
     try:
@@ -66,6 +83,8 @@ def load_settings():
         if saved.get("theme") in ("Match Windows", "Dark", "Light"):
             out["theme"] = saved["theme"]
         out["watch"] = saved.get("watch") is True
+        if keys_name(saved.get("keys")):
+            out["keys"] = saved["keys"]
     return out
 
 
@@ -181,6 +200,12 @@ def interpret(raw):
     return {"verdicts": verdicts, "rest": rest, "text": clean("\n".join(lines + ([rest] if rest else [])))}
 
 
+def character(body):
+    """The part of a question from the game that describes the character."""
+    at = body.rfind("\nCharacter: level ")
+    return body[at + 1:] if at >= 0 else ""
+
+
 def linked_item(body):
     """Name and a short note for the first linked item in a question, if there is one."""
     m = re.search(r"^Linked item \(ID \d+\):\n(.+)((?:\n.+)*)", body, re.M)
@@ -190,10 +215,6 @@ def linked_item(body):
     level = re.search(r"Requires Level (\d+)", m[2])
     note = ", ".join(filter(None, [dps and dps[1] + " DPS", level and "needs level " + level[1]]))
     return {"name": m[1].strip(), "note": note}
-
-
-def reply_block(qid, answer):
-    return "[[WOWANS:v1:%s]]\n%s\n[[/WOWANS]]" % (qid, answer)
 
 
 def find_claude():
@@ -353,6 +374,15 @@ class Screen:
             self.u.GetWindowTextW(window, name, 64)
         return window if name.value == self.title else None
 
+    def front(self):
+        return self.u.GetForegroundWindow() if sys.platform == "win32" else None
+
+    def look(self):
+        """Remember the game's window if it is in front, to place the popup and go back to it."""
+        window = sys.platform == "win32" and self.in_front()
+        if window:
+            self.game = window
+
     def corner(self, window):
         spot = (ctypes.c_long * 2)()
         self.u.ClientToScreen(window, spot)
@@ -439,6 +469,35 @@ class Screen:
                 time.sleep(1)
 
 
+class Hotkey:
+    """One key combination that works in every program (Windows). No other key is seen."""
+
+    def __init__(self, tell):
+        self.tell, self.keys, self.thread, self.ready = tell, None, None, threading.Event()
+        if sys.platform == "win32":
+            threading.Thread(target=self.run, daemon=True).start()
+            self.ready.wait(5)
+
+    def set(self, keys):
+        self.keys = keys
+        if self.thread:
+            ctypes.windll.user32.PostThreadMessageW(self.thread, 0x8001, 0, 0)
+
+    def run(self):
+        from ctypes import wintypes
+        u, message = ctypes.WinDLL("user32"), wintypes.MSG()
+        u.PeekMessageW(ctypes.byref(message), None, 0, 0, 0)  # makes this thread's message queue
+        self.thread = ctypes.windll.kernel32.GetCurrentThreadId()
+        self.ready.set()
+        while u.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            if message.message == 0x0312:
+                self.tell("pressed")
+            elif message.message == 0x8001:
+                u.UnregisterHotKey(None, 1)
+                if self.keys:  # 0x4000: holding the keys down counts once
+                    self.tell("ready" if u.RegisterHotKey(None, 1, self.keys[0] | 0x4000, self.keys[1]) else "taken")
+
+
 # (light, dark) pairs
 BG, CARD, MINE = ("#ffffff", "#1c1b1f"), ("#f3f2f6", "#27252b"), ("#e2dfe9", "#34313a")
 INK, SOFT, LINE = ("#1f1d24", "#eceaf0"), ("#5d5966", "#aeaab8"), ("#dfdce6", "#38353f")
@@ -450,7 +509,7 @@ PICKED = ("#bfe3da", "#2a5a50")
 THEMES = {"Match Windows": "system", "Dark": "dark", "Light": "light"}
 VERDICTS = {"UPGRADE": ("\u2191 Upgrade", ("#0b6b5b", "#6fd3bf")),
             "SIDEGRADE": ("\u2194 Sidegrade", SOFT), "SKIP": ("\u2715 Skip", WARN)}
-KEEP_MESSAGES = 40
+KEEP_MESSAGES = 80    # counting both windows
 
 
 class Popup:
@@ -504,8 +563,13 @@ class Popup:
         style = u.GetWindowLongW(h, -20)
         u.SetWindowLongW(h, -20, style | 0x08000000 if on else style & ~0x08000000)
 
+    def active(self):
+        """Whether you can type in it right now."""
+        return self.app.root.focus_get() is not None and str(self.app.root.focus_get()).startswith(str(self.win))
+
     def show(self):
         if not self.shown:
+            self.entry.configure(placeholder_text="Ask a follow-up" if self.app.history or self.app.busy else "Ask a question")
             scale = self.app.ctk.ScalingTracker.get_window_scaling(self.app.root)
             width, height = int(self.WIDTH * scale), int(400 * scale)
             x, y = self.spot or self.app.beside_game(width, height)
@@ -537,7 +601,7 @@ class Popup:
         elif not self.used:
             self.hide()
 
-    def click(self, _event):
+    def click(self, _event=None):
         """Using the window keeps it open and lets you type in it."""
         if not self.used:
             self.used = True
@@ -561,7 +625,7 @@ class Popup:
 
     def close(self):
         self.hide()
-        self.app.back_to_game()
+        self.app.go_back()
 
 
 class App:
@@ -570,8 +634,10 @@ class App:
         self.root, self.ctk = root, ctk
         self.clip = Clipboard(root)
         self.jobs = queue.Queue()
-        self.history, self.answers = [], {}
-        self.busy, self.last_block, self.update = False, None, None
+        self.history, self.answered = [], set()
+        self.busy, self.asking, self.last_answer, self.update = False, None, None, None
+        self.details = ""    # the character, from the last question asked in the game
+        self.back = None     # the window to return to when the popup closes
         self.messages, self.wrapped = [], []
         saved = load_settings()
         tk = ctk
@@ -583,6 +649,8 @@ class App:
         self.spotted = queue.Queue()
         self.screen = Screen(self.spotted.put)
         self.popup = None
+        self.keys, self.presses = saved["keys"], queue.Queue()
+        self.hotkey = Hotkey(self.presses.put)
         self.on_top = tk.BooleanVar(value=False)
         ctk.set_appearance_mode(THEMES[saved["theme"]])
 
@@ -598,6 +666,9 @@ class App:
         self.build_chat(self.pages["chat"])
         self.build_settings(self.pages["settings"])
         self.build_setup(self.pages["setup"])
+        self.popup = Popup(self)
+        self.hotkey.set(self.keys)
+        self.listen()
         self.page = None
         self.show_page("chat")
         self.set_state("waiting")
@@ -688,9 +759,8 @@ class App:
         self.chat = ctk.CTkScrollableFrame(page, fg_color="transparent", scrollbar_button_color=EDGE)
         self.chat.pack(fill="both", expand=True, padx=(8, 2))
         self.root.bind("<Configure>", self.rewrap, add="+")
-        self.empty = self.wrap(self.label(self.chat, "Hover over an item in WoW, press your Ask about item key, "
-                                          "then press Ctrl+C.\n\nThe answer shows up here. Press Ctrl+V in the game to see "
-                                          "it there too.", color=SOFT), lambda w: w - 60)
+        self.empty = self.wrap(self.label(self.chat, "Hover over an item in WoW, press your key, then press "
+                                          "Ctrl+C.\n\nThe answer opens over the game and shows up here too.", color=SOFT), lambda w: w - 60)
         self.empty.pack(anchor="w", padx=8, pady=16)
 
     def build_settings(self, page):
@@ -699,10 +769,12 @@ class App:
         top.pack(fill="x", padx=8, pady=8)
         self.button(top, "\u2039  Back", lambda: self.show_page("chat"), border_width=0).pack(side="left")
         self.label(top, "Settings", size=18, bold=True).pack(side="left", padx=8)
+        page = ctk.CTkScrollableFrame(page, fg_color="transparent", scrollbar_button_color=EDGE)
+        page.pack(fill="both", expand=True)
 
         def card():
             c = ctk.CTkFrame(page, fg_color=CARD, corner_radius=14)
-            c.pack(fill="x", padx=16, pady=(0, 14))
+            c.pack(fill="x", padx=(10, 4), pady=(0, 14))
             return c
 
         def choice(parent, title, var, values, note=""):
@@ -727,6 +799,16 @@ class App:
         choice(c, "Thinking effort", self.effort, EFFORTS, "Higher is slower and uses more of your plan.")
         choice(card(), "Theme", self.theme, THEMES)
 
+        row = ctk.CTkFrame(card(), fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=8)
+        words = ctk.CTkFrame(row, fg_color="transparent")
+        words.pack(side="left")
+        self.label(words, "Popup shortcut", bold=True, height=20).pack(anchor="w")
+        self.keys_note = self.label(words, "Shows or hides the popup, in any program", size=13, color=SOFT, height=20)
+        self.keys_note.pack(anchor="w")
+        self.keys_button = self.button(row, keys_name(self.keys), self.change_keys)
+        self.keys_button.pack(side="right")
+
         c = card()
         for text, note, var, command in (
                 ("Pause", "Stops reading what you copy and the game", self.paused, self.idle),
@@ -742,7 +824,7 @@ class App:
             ctk.CTkSwitch(row, text="", variable=var, command=command, width=44, progress_color=GO).pack(side="right")
 
         row = ctk.CTkFrame(page, fg_color="transparent")
-        row.pack(fill="x", padx=16)
+        row.pack(fill="x", padx=(10, 4), pady=(0, 12))
         self.button(row, "Test Claude", self.test).pack(side="left")
         self.test_text = self.wrap(self.label(row, size=13, color=SOFT), lambda w: w - 150)
         self.test_text.pack(side="left", padx=12)
@@ -805,12 +887,12 @@ class App:
                 return x + max(0, box[2] - width - 24), y + max(0, (box[3] - height) // 3)
         return self.root.winfo_screenwidth() - width - 24, (self.root.winfo_screenheight() - height) // 3
 
-    def back_to_game(self):
-        if self.screen.game:
-            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(self.screen.game))
+    def go_back(self):
+        if self.back:
+            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(self.back))
 
     def chats(self):
-        return [self.chat] + ([self.popup.chat] if self.popup and self.popup.shown else [])
+        return [self.chat, self.popup.chat]
 
     # -- messages -----------------------------------------------------------------
     def add(self, widget, chat, **pack):
@@ -873,13 +955,13 @@ class App:
             while not self.spotted.empty():
                 found = parse(self.spotted.get())
                 if found and not self.paused.get():
-                    self.from_screen(*found)
+                    self.from_game(*found)
             if self.paused.get():
                 self.clip.seen = self.clip.skip()
             else:
                 found = parse(self.clip.poll())
                 if found:
-                    self.question(*found)
+                    self.from_game(*found)
         finally:
             self.root.after(250, self.tick)
         while not self.jobs.empty():
@@ -945,29 +1027,26 @@ class App:
     def remember(self, _choice=None):
         self.ctk.set_appearance_mode(THEMES[self.theme.get()])
         save_settings({"model": self.model.get(), "effort": self.effort.get(), "theme": self.theme.get(),
-                       "watch": self.watch.get()})
+                       "watch": self.watch.get(), "keys": self.keys})
 
     # -- questions --------------------------------------------------------------------
-    def from_screen(self, qid, body):
-        if qid in self.answers:
+    def from_game(self, qid, body):
+        """A question from the addon: answer it over the game."""
+        if qid == self.asking:
             return
-        if not self.popup:
-            self.popup = Popup(self)
+        self.screen.look()
+        self.back = self.screen.game
         self.popup.show()
-        self.question(qid, body, screen=True)
-
-    def question(self, qid, body, screen=False):
-        if qid in self.answers:  # copied the same question again
-            self.deliver(qid, self.answers[qid])
+        if qid in self.answered:  # copied the same question again: just show the chat
+            self.popup.hide_later()
         elif self.busy:
-            if screen:
-                self.bubble("Still on the last question. Ask this one again afterwards.", color=WARN_BG, ink=WARN)
-            self.status.configure(text="Still on the last question. Ask this one again afterwards.")
+            self.bubble("Still on the last question. Ask this one again afterwards.", color=WARN_BG, ink=WARN)
         else:
             model, effort, body = split_options(body)
+            self.details = character(body) or self.details
             asked = body.split("\n", 1)[0].replace("Question: ", "", 1)
             self.bubble(asked.split("? ")[0] + "?" if "? " in asked and "equipment sets" in asked else asked, mine=True)
-            self.start(qid, body, not screen, model, effort)
+            self.start(qid, body, model, effort)
 
     def ask_typed(self, entry=None):
         entry = entry or self.entry
@@ -976,28 +1055,31 @@ class App:
             return
         entry.delete(0, "end")
         self.bubble(text, mine=True)
-        self.start(str(int(time.time() * 1000)), "Question: " + text, from_game=False)
+        body = "Question: " + text
+        if self.details and not any(self.details in earlier for earlier, _answer in self.history):
+            body += "\n\nMy character, as of my last question from the game:\n" + self.details
+        self.start(str(int(time.time() * 1000)), body)
 
-    def start(self, qid, body, from_game, model=None, effort=None):
-        self.busy = True
+    def start(self, qid, body, model=None, effort=None):
+        self.busy, self.asking = True, qid
         self.send_button.configure(state="disabled")
         self.copy_button.pack_forget()
         # A choice made in the game wins. Read here: Tk is not thread-safe.
         model, effort = model or self.model.get(), effort or self.effort.get()
         self.set_state("thinking", "%s, %s effort" % (model.capitalize(), effort))
-        if self.popup:
-            self.popup.keep()
-            self.popup.title.configure(text="Thinking...")
-        stamp, history = self.clip.seen, list(self.history)
+        self.popup.keep()
+        self.popup.title.configure(text="Thinking...")
+        history = list(self.history)
         self.background(lambda: ask(body, history, model, effort),
-                        lambda raw, error: self.finish(qid, body, stamp, from_game, raw, error))
+                        lambda raw, error: self.finish(qid, body, raw, error))
 
-    def finish(self, qid, body, stamp, from_game, raw, error):
-        self.busy = False
+    def finish(self, qid, body, raw, error):
+        self.busy, self.asking = False, None
         self.send_button.configure(state="normal")
-        if self.popup:
-            self.popup.title.configure(text="Ask Claude")
-            self.popup.hide_later()
+        self.popup.title.configure(text="Ask Claude")
+        self.popup.hide_later()
+        if not self.popup.shown:
+            self.root.bell()
         if error:
             self.bubble(error, color=WARN_BG, ink=WARN)
             self.set_state("problem")
@@ -1009,31 +1091,68 @@ class App:
         else:
             self.bubble(answer["text"])
         self.history = (self.history + [(body, answer["text"])])[-HISTORY:]
-        self.answers[qid] = answer["text"]
-        self.last_block = reply_block(qid, answer["text"])
+        self.answered.add(qid)
+        self.last_answer = answer["text"]
         self.copy_button.pack(side="right")
-        self.root.bell()
-        if not from_game:
-            self.set_state("ready", "Press Copy to paste this into the game.")
-        elif self.clip.stamp() == stamp:
-            self.deliver(qid, answer["text"])
-        else:
-            self.set_state("ready", "You copied something else, so I left it alone. Press Copy when ready.")
-
-    def deliver(self, qid, text):
-        self.last_block = reply_block(qid, text)
-        self.copy_last()
+        self.set_state("ready")
 
     def copy_last(self):
-        if self.last_block:
-            self.clip.put(self.last_block)
-            self.set_state("ready", "Press Ctrl+V in the game window to see it there.")
+        if self.last_answer:
+            self.clip.put(self.last_answer)
+            self.set_state("ready", "Copied.")
+
+    # -- the popup's shortcut ---------------------------------------------------------
+    def listen(self):
+        while not self.presses.empty():
+            what = self.presses.get()
+            if what == "pressed":
+                self.summon()
+            else:  # whether Windows gave us the keys
+                self.keys_note.configure(text="Shows or hides the popup, in any program" if what == "ready"
+                                         else "Another program uses these. Pick others.",
+                                         text_color=SOFT if what == "ready" else WARN)
+                if what == "taken" and not self.busy:
+                    self.status.configure(text="Another program uses %s. Pick other keys for the popup in Settings."
+                                          % keys_name(self.keys))
+        self.root.after(40, self.listen)
+
+    def summon(self):
+        if self.popup.shown and self.popup.active():
+            self.popup.close()
+            return
+        self.back = self.screen.front()
+        self.screen.look()
+        self.popup.show()
+        self.popup.click()
+
+    def change_keys(self):
+        """Wait for the next key combination in the settings window."""
+        self.hotkey.set(None)
+        self.keys_button.configure(text="Press keys...")
+        self.root.focus_force()
+        self.root.bind("<KeyPress>", self.picked_keys)
+
+    def picked_keys(self, event):
+        if event.keycode in (16, 17, 18, 20, 91, 92):  # Shift, Ctrl and so on, still being held
+            return "break"
+        keys = [(2 if event.state & 4 else 0) | (4 if event.state & 1 else 0) | (1 if event.state & 0x20000 else 0),
+                event.keycode]
+        if event.keycode != 27:  # Esc keeps the old ones
+            if not keys_name(keys):
+                self.keys_note.configure(text="Use Ctrl or Alt with another key.", text_color=WARN)
+                return "break"
+            self.keys = keys
+            self.remember()
+        self.root.unbind("<KeyPress>")
+        self.keys_button.configure(text=keys_name(self.keys))
+        self.hotkey.set(self.keys)
+        return "break"
 
     def new_chat(self):
         self.history = []
         for m in self.messages:
             m.destroy()
-        self.messages, self.last_block = [], None
+        self.messages, self.last_answer = [], None
         self.copy_button.pack_forget()
         self.idle()
 
