@@ -104,7 +104,8 @@ def play():
         pump(0.5)
         window = user.FindWindowW(None, "World of Warcraft")
         if window and user.IsWindowVisible(window):
-            user.keybd_event(0x12, 0, 0, 0), user.keybd_event(0x12, 0, 2, 0)  # lets a test change the front window
+            root.focus_force()  # only the front program may bring another one forward
+            pump(0.3)
             user.SetForegroundWindow(window)
             pump(0.5)
             if app.screen.in_front():
@@ -121,11 +122,7 @@ game.wait()
 app.watch.set(True)
 app.watched()
 game, handle = play()
-looks = []
-_sq = a.Screen.squares.__func__
-a.Screen.squares = classmethod(lambda c, p, r: looks.append((round(time.time() % 100, 2), r, len(p), p[8:12].hex(), min(p[1::4] or b"0"), max(p[1::4] or b"0"))) or _sq(c, p, r))
 pump(6)
-print("DBG on", app.screen.on, "looks", looks[:14], len(looks), "alive", game.poll())
 start = time.perf_counter()
 for _ in range(50):
     app.screen.grab(handle, 1)
