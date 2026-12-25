@@ -8,15 +8,17 @@ An unofficial World of Warcraft: Forever addon for asking Claude about items, qu
 
 ## Set up (Windows)
 
-Open PowerShell and run:
+1. Download and run [AskClaudeSetup.exe](https://github.com/kwizzt/wow-ask-addon/releases/latest/download/AskClaudeSetup.exe).
+2. Open **Ask Claude**. If it asks, press **Install** to get Claude Code, then **Sign in**. You need a Claude plan that includes Claude Code.
+3. Restart WoW and set your keys under **Options > Keybindings > Ask Claude**.
+
+Later updates come through the app's **Install** button. To remove everything, uninstall **Ask Claude (unofficial)** in Windows settings.
+
+The installer isn't signed, so Windows may warn about an unknown publisher or block it. You can use PowerShell instead ([read the script](setup.ps1) first):
 
 ```powershell
 irm https://raw.githubusercontent.com/kwizzt/wow-ask-addon/main/setup.ps1 | iex
 ```
-
-It installs [Claude Code](https://claude.com/claude-code) and Python if you don't have them, then the addon and app, and opens your browser to sign in. You need a Claude plan that includes Claude Code. You can [read the script](setup.ps1) first.
-
-Then restart WoW and set your keys under **Options > Keybindings > Ask Claude**. Later updates come through the app's **Install** button.
 
 **Optional addons:** Questie for leftover quest item checks, and Baganator for sending your bags and bank.
 

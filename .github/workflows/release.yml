@@ -6,7 +6,10 @@ permissions:
   contents: write
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       # Plain git instead of actions/checkout@v4, which failed on this SHA-256 repository.
       - name: Get the code
@@ -19,13 +22,19 @@ jobs:
           test -n "$V"
           grep -qx "## Version: $V" addon/AskClaude/AskClaude.toc
           grep -qx "## $V" CHANGELOG.md
-          python3 -m py_compile app/ask_claude.py install.py
-          sudo apt-get install -y -q lua5.1 && luac5.1 -p addon/AskClaude/AskClaude.lua
           echo "V=$V" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build and test the installer
+        shell: pwsh
+        run: |
+          ./installer/build.ps1
+          ./installer/test.ps1
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git archive --prefix=AskClaude/ -o AskClaude.zip HEAD addon app install.py README.txt
           awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
-          gh release create "v$V" AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt
+          gh release create "v$V" dist/AskClaudeSetup.exe AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt

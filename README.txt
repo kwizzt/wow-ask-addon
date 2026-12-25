@@ -1,22 +1,17 @@
 ASK CLAUDE - setup for Windows
 
-1. Claude Code (lets the app use your Claude plan)
-   Open PowerShell and run:   irm https://claude.ai/install.ps1 | iex
-   Then run it once and sign in with your Claude account:
-   & "$HOME\.local\bin\claude.exe"
+The easy way is AskClaudeSetup.exe from
+https://github.com/kwizzt/wow-ask-addon/releases/latest
 
-2. Python 3
-   winget install -e --id Python.Python.3.13
+To set up from this folder instead, you need Python 3:
+1. In PowerShell, type  py -3  and a space, drag install.py from this folder
+   into the window, and press Enter.
+2. Open Ask Claude from your desktop. Press Install and Sign in if it asks.
+3. Restart WoW, then set your keys under Options > Keybindings > Ask Claude.
 
-3. Ask Claude
-   In PowerShell, type  py -3  and a space, drag install.py from this folder
-   into the window, and press Enter. Run it again to update.
-   Restart WoW, then set your keys under Options > Keybindings > Ask Claude.
+Tick Pause, or close the app, before copying anything private.
 
-4. Open Ask Claude from your desktop and press "Test Claude".
-   Tick Pause, or close the app, before copying anything private.
-
-ADDON ONLY: skip 1, 2 and 4. Copy addon\AskClaude into
+ADDON ONLY: copy addon\AskClaude into
 World of Warcraft\_forever_\Interface\AddOns\ and paste the copied block into
 any Claude chat yourself.
 

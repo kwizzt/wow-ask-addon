@@ -12,7 +12,10 @@ import ask_claude as a
 
 a.SETTINGS = os.path.join(os.environ["TEMP"], "ask-test.json")
 a.find_update = lambda: None
-print("claude state:", a.claude_state())
+assert a.claude_state() == "missing", a.claude_state()
+a.install_claude()
+assert a.claude_state() == "signed out", a.claude_state()
+print("Claude Code install and sign-in check: ok")
 a.claude_state = lambda: "ready"
 asked = []
 a.ask = lambda body, *rest: asked.append(body) or "Yes, 50% better."
