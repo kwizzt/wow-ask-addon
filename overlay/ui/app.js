@@ -85,6 +85,10 @@ function setBusy(on, words) {
   title.textContent = words || (on ? 'Thinking' : 'Ask Claude');
 }
 function question({ text: asked, item }) {
+  if (turn) {                              // the next one can start before the last has finished flowing
+    turn.shown = turn.full.length;
+    draw(turn);
+  }
   const box = add('section', 'turn', undefined, turns);
   if (item) {
     const head = add('div', 'item', undefined, box);

@@ -21,6 +21,7 @@ struct Chat {
     history: Vec<(String, String)>,
     answered: HashSet<String>,
     asking: Option<String>,
+    next: Option<(String, String)>, // copied while Claude was busy: answered right after
     details: String, // the character, from the last question asked in the game
     round: u64,      // goes up with every new chat, so an old answer can't land in it
     game: Handle,
@@ -141,15 +142,21 @@ fn from_game(app: &AppHandle, text: &str) {
         return; // copied the same question again: showing the chat is enough
     }
     if chat.asking.is_some() {
-        let _ = app.emit("notice", "Still on the last question. Ask this one again afterwards.");
+        chat.next = Some((id, body));
+        let _ = app.emit("notice", "I'll answer that one next");
         return;
     }
-    let (model, effort, body) = protocol::split_options(&body);
+    drop(chat);
+    begin(app, id, &body);
+}
+
+/// Starts on a question from the game.
+fn begin(app: &AppHandle, id: String, body: &str) {
+    let (model, effort, body) = protocol::split_options(body);
     let details = protocol::character(body);
     if !details.is_empty() {
-        chat.details = details.to_string();
+        app.state::<Shared>().lock().unwrap().details = details.to_string();
     }
-    drop(chat);
     let item = protocol::linked_item(body).map(|(name, note)| Item { name, note });
     start(app, id, protocol::shown_question(body), item, body.to_string(), model, effort);
 }
@@ -191,8 +198,12 @@ fn start(app: &AppHandle, id: String, shown: String, item: Option<Item>, body: S
             }
             Err(problem) => json!({ "text": problem, "failed": true }),
         };
+        let next = chat.next.take();
         drop(chat);
         let _ = app.emit("answer", told);
+        if let Some((id, body)) = next {
+            begin(&app, id, &body);
+        }
     });
 }
 
@@ -260,6 +271,7 @@ fn new_chat(app: AppHandle) {
     let mut chat = shared.lock().unwrap();
     chat.history.clear();
     chat.asking = None;
+    chat.next = None;
     chat.round += 1;
 }
 
