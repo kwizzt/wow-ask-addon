@@ -177,7 +177,7 @@ def claude_state():
 def install_claude():
     """Run Anthropic's own installer."""
     env = clean_env()
-    env.pop("PSModulePath", None)  # one inherited from PowerShell 7 breaks Windows PowerShell
+    env.pop("PSMODULEPATH", None)  # inherited from PowerShell 7, it breaks this one (Python upper-cases names)
     p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                         "irm https://claude.ai/install.ps1 | iex"], capture_output=True, text=True,
                        errors="replace", timeout=900, env=env,
