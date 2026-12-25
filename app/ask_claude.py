@@ -1,9 +1,10 @@
 """Ask Claude companion for the WoW addon. Uses customtkinter (in lib) for its window.
 
 Watches the clipboard for blocks made by the addon, asks Claude Code, and puts
-the answer back on the clipboard. It does not read the game's screen, memory or
-files, and does not send it any input. Unmarked clipboard text is dropped at
-once: never saved, logged or sent. It also asks GitHub whether a newer version
+the answer back on the clipboard. If you turn on Watch the game, it also looks at
+the top left corner of the WoW window for the addon's code. Pictures are never
+saved or sent. It does not read the game's memory or files, and does not send it
+any input. Unmarked clipboard text is dropped at once: never saved, logged or sent. It also asks GitHub whether a newer version
 exists, and installs one only when you press Install.
 """
 import ctypes
@@ -24,12 +25,12 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 REPO = "kwizzt/wow-ask-addon"
 CHECK_HOURS = 6
 MODELS = ("haiku", "sonnet", "opus")   # each means the newest one your plan offers
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-DEFAULTS = {"model": "sonnet", "effort": "medium", "theme": "Match Windows"}
+DEFAULTS = {"model": "sonnet", "effort": "medium", "theme": "Match Windows", "watch": False}
 SETTINGS = os.path.join(HERE, "settings.json")
 TIMEOUT = 180         # seconds
 HISTORY = 3           # earlier exchanges sent along, so follow-ups work
@@ -64,6 +65,7 @@ def load_settings():
             out["effort"] = saved["effort"]
         if saved.get("theme") in ("Match Windows", "Dark", "Light"):
             out["theme"] = saved["theme"]
+        out["watch"] = saved.get("watch") is True
     return out
 
 
@@ -315,6 +317,128 @@ class Clipboard:
         self.seen = self.stamp()
 
 
+class Screen:
+    """Reads the addon's code from the top left corner of the WoW window (Windows).
+
+    Four times a second, and only while WoW is in front, it looks at a strip 384 by 4
+    pixels. Only when the strip holds the addon's mark does it look at the whole code.
+    """
+    COLS, ROWS, CELL = 96, 72, 4
+    MARK = b"\xa5\x5aWA"
+
+    def __init__(self, found, title="World of Warcraft"):
+        self.found, self.title, self.on, self.game, self.last = found, title, False, None, None
+        if sys.platform != "win32":
+            return
+        from ctypes import wintypes as w
+        self.u, self.g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+        h, i, p = ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p
+        for lib, name, result, args in (
+                (self.u, "GetForegroundWindow", h, ()), (self.u, "GetWindowTextW", i, (h, w.LPWSTR, i)),
+                (self.u, "ClientToScreen", i, (h, p)), (self.u, "GetClientRect", i, (h, p)),
+                (self.u, "GetDC", h, (h,)), (self.u, "ReleaseDC", i, (h, h)),
+                (self.g, "CreateCompatibleDC", h, (h,)), (self.g, "DeleteDC", i, (h,)),
+                (self.g, "CreateDIBSection", h, (h, p, w.UINT, p, h, w.DWORD)),
+                (self.g, "SelectObject", h, (h, h)), (self.g, "DeleteObject", i, (h,)),
+                (self.g, "BitBlt", i, (h, i, i, i, i, h, i, i, w.DWORD))):
+            f = getattr(lib, name)
+            f.restype, f.argtypes = result, args
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def in_front(self):
+        """The WoW window, if it is the one in front."""
+        window = self.u.GetForegroundWindow()
+        name = ctypes.create_unicode_buffer(64)
+        if window:
+            self.u.GetWindowTextW(window, name, 64)
+        return window if name.value == self.title else None
+
+    def corner(self, window):
+        spot = (ctypes.c_long * 2)()
+        self.u.ClientToScreen(window, spot)
+        return spot[0], spot[1]
+
+    def grab(self, window, rows):
+        """The squares in the first rows, as bytes."""
+        x, y = self.corner(window)
+        width, height = self.COLS * self.CELL, rows * self.CELL
+        header = (ctypes.c_uint32 * 10)(40, width, 2 ** 32 - height, 1 | 32 << 16)  # top row first
+        bits = ctypes.c_void_p()
+        screen = self.u.GetDC(None)
+        memory = self.g.CreateCompatibleDC(screen)
+        picture = self.g.CreateDIBSection(memory, header, 0, ctypes.byref(bits), None, 0)
+        try:
+            if not picture:
+                return b""
+            old = self.g.SelectObject(memory, picture)
+            ok = self.g.BitBlt(memory, 0, 0, width, height, screen, x, y, 0x00CC0020)
+            pixels = ctypes.string_at(bits, width * height * 4) if ok else b""
+            self.g.SelectObject(memory, old)
+        finally:
+            if picture:
+                self.g.DeleteObject(picture)
+            self.g.DeleteDC(memory)
+            self.u.ReleaseDC(None, screen)
+        return self.squares(pixels, rows)
+
+    @classmethod
+    def squares(cls, pixels, rows):
+        if not pixels:
+            return b""
+        line, middle = cls.COLS * cls.CELL * 4, cls.CELL // 2
+        greens = b"".join(pixels[(r * cls.CELL + middle) * line + middle * 4 + 1:(r * cls.CELL + cls.CELL) * line]
+                          [:line - middle * 4 - 1:cls.CELL * 4] for r in range(rows))
+        dark, light = min(greens[:32]), max(greens[:32])
+        if light - dark < 60:
+            return b""
+        cut = (light + dark) / 2  # so HDR and color filters don't matter much
+        return int("".join("1" if v > cut else "0" for v in greens), 2).to_bytes(len(greens) // 8, "big")
+
+    @classmethod
+    def page(cls, data):
+        """(question, number, total, bytes) for one intact page, otherwise None."""
+        if data[:4] != cls.MARK or len(data) < 12:
+            return None
+        size = int.from_bytes(data[8:10], "big")
+        text = data[12:12 + size]
+        if len(text) != size or checksum(data[4:10] + text) != data[10:12].hex():
+            return None  # caught halfway through a change
+        return data[4:6], data[6], data[7], text
+
+    def read(self, window):
+        """Collect every page of the code now showing."""
+        pages, key, end = {}, None, time.time() + 12
+        quiet = time.time() + 1
+        while time.time() < end and time.time() < quiet and self.on:
+            got = self.page(self.grab(window, self.ROWS))
+            if got:
+                quiet = time.time() + 1
+                if got[0] != key:
+                    pages, key = {}, got[0]
+                if key == self.last:
+                    return None
+                pages[got[1]] = got[3]
+                if len(pages) == got[2]:
+                    self.last = key
+                    return b"".join(pages[n] for n in sorted(pages)).decode("utf-8", "replace")
+            time.sleep(0.02)
+        return None
+
+    def run(self):
+        while True:
+            time.sleep(0.25)
+            try:
+                window = self.on and self.in_front()
+                if window:
+                    self.game = window
+                    if self.grab(window, 1)[:4] == self.MARK:
+                        text = self.read(window)
+                        if text:
+                            self.found(text)
+            except Exception:  # the window closed or the screen was locked: try again
+                time.sleep(1)
+
+
 # (light, dark) pairs
 BG, CARD, MINE = ("#ffffff", "#1c1b1f"), ("#f3f2f6", "#27252b"), ("#e2dfe9", "#34313a")
 INK, SOFT, LINE = ("#1f1d24", "#eceaf0"), ("#5d5966", "#aeaab8"), ("#dfdce6", "#38353f")
@@ -327,6 +451,117 @@ THEMES = {"Match Windows": "system", "Dark": "dark", "Light": "light"}
 VERDICTS = {"UPGRADE": ("\u2191 Upgrade", ("#0b6b5b", "#6fd3bf")),
             "SIDEGRADE": ("\u2194 Sidegrade", SOFT), "SKIP": ("\u2715 Skip", WARN)}
 KEEP_MESSAGES = 40
+
+
+class Popup:
+    """The chat in a small window over the game. It appears without taking the keyboard."""
+    WIDTH, STAY = 420, 20  # pixels, seconds
+
+    def __init__(self, app):
+        import tkinter
+        self.app, ctk = app, app.ctk
+        self.shown = self.used = False
+        self.timer = self.spot = self.drag = None
+        w = self.win = tkinter.Toplevel(app.root)
+        w.withdraw()
+        w.title("Ask Claude answer")
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        edge = ctk.CTkFrame(w, fg_color=BG, border_width=1, border_color=EDGE, corner_radius=0)
+        edge.pack(fill="both", expand=True)
+        top = ctk.CTkFrame(edge, fg_color="transparent")
+        top.pack(fill="x", padx=(14, 6), pady=(6, 0))
+        self.title = app.label(top, "Ask Claude", bold=True)
+        self.title.pack(side="left")
+        app.button(top, "\u2715", self.close, border_width=0, width=32).pack(side="right")
+        app.button(top, "New chat", app.new_chat, border_width=0).pack(side="right")
+        bottom = ctk.CTkFrame(edge, fg_color="transparent")
+        bottom.pack(side="bottom", fill="x", padx=12, pady=12)
+        self.entry = ctk.CTkEntry(bottom, height=38, corner_radius=10, border_width=1, border_color=EDGE, fg_color=CARD,
+                                  text_color=INK, placeholder_text_color=SOFT, placeholder_text="Ask a follow-up",
+                                  font=app.font())
+        self.entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        app.button(bottom, "Send", self.send, main=True, height=38).pack(side="right")
+        self.chat = ctk.CTkScrollableFrame(edge, fg_color="transparent", scrollbar_button_color=EDGE)
+        self.chat.pack(fill="both", expand=True, padx=(4, 2), pady=4)
+        self.entry.bind("<Return>", lambda _e: self.send())
+        w.bind("<Escape>", lambda _e: self.close())
+        w.bind("<Button-1>", self.click, add="+")
+        for part in (top, self.title):
+            part.bind("<Button-1>", lambda e: setattr(self, "drag", (e.x_root - w.winfo_x(), e.y_root - w.winfo_y())))
+            part.bind("<B1-Motion>", self.move)
+
+    def handle(self):
+        u = ctypes.windll.user32
+        u.GetAncestor.restype = ctypes.c_void_p
+        return ctypes.c_void_p(u.GetAncestor(ctypes.c_void_p(self.win.winfo_id()), 2))
+
+    def quiet(self, on):
+        """While on, Windows never makes this the active window."""
+        if sys.platform != "win32":
+            return
+        u, h = ctypes.windll.user32, self.handle()
+        style = u.GetWindowLongW(h, -20)
+        u.SetWindowLongW(h, -20, style | 0x08000000 if on else style & ~0x08000000)
+
+    def show(self):
+        if not self.shown:
+            scale = self.app.ctk.ScalingTracker.get_window_scaling(self.app.root)
+            width, height = int(self.WIDTH * scale), int(400 * scale)
+            x, y = self.spot or self.app.beside_game(width, height)
+            self.win.geometry("%dx%d+%d+%d" % (width, height, x, y))
+            self.win.update_idletasks()
+            self.quiet(True)
+            self.shown, self.used = True, False
+            self.win.deiconify()
+            self.win.attributes("-topmost", True)
+        self.keep()
+
+    def keep(self):
+        if self.timer:
+            self.win.after_cancel(self.timer)
+            self.timer = None
+
+    def hide_later(self):
+        self.keep()
+        if self.shown and not self.used:
+            self.timer = self.win.after(self.STAY * 1000, self.fade)
+
+    def fade(self):
+        self.timer = None
+        x, y = self.win.winfo_pointerxy()
+        over = 0 <= x - self.win.winfo_rootx() < self.win.winfo_width() and \
+            0 <= y - self.win.winfo_rooty() < self.win.winfo_height()
+        if over and not self.used:
+            self.hide_later()  # still being read
+        elif not self.used:
+            self.hide()
+
+    def click(self, _event):
+        """Using the window keeps it open and lets you type in it."""
+        if not self.used:
+            self.used = True
+            self.keep()
+            self.quiet(False)
+        self.win.focus_force()
+        self.entry.focus_set()
+
+    def move(self, event):
+        if self.drag:
+            self.spot = event.x_root - self.drag[0], event.y_root - self.drag[1]
+            self.win.geometry("+%d+%d" % self.spot)
+
+    def send(self):
+        self.app.ask_typed(self.entry)
+
+    def hide(self):
+        self.keep()
+        self.shown = False
+        self.win.withdraw()
+
+    def close(self):
+        self.hide()
+        self.app.back_to_game()
 
 
 class App:
@@ -344,6 +579,10 @@ class App:
         self.effort = tk.StringVar(value=saved["effort"])
         self.theme = tk.StringVar(value=saved["theme"])
         self.paused = tk.BooleanVar(value=False)
+        self.watch = tk.BooleanVar(value=saved["watch"])
+        self.spotted = queue.Queue()
+        self.screen = Screen(self.spotted.put)
+        self.popup = None
         self.on_top = tk.BooleanVar(value=False)
         ctk.set_appearance_mode(THEMES[saved["theme"]])
 
@@ -383,6 +622,9 @@ class App:
 
     def wrap(self, label, width):
         """Keep a label's line length in step with the window. width: window width -> text width."""
+        if self.popup and str(label).startswith(str(self.popup.win)):
+            label.configure(wraplength=width(self.popup.WIDTH))
+            return label
         self.wrapped.append((label, width))
         label.configure(wraplength=width(self.width()))
         return label
@@ -487,7 +729,8 @@ class App:
 
         c = card()
         for text, note, var, command in (
-                ("Pause", "Stops reading what you copy", self.paused, self.idle),
+                ("Pause", "Stops reading what you copy and the game", self.paused, self.idle),
+                ("Watch the game (test)", "Looks at the corner of WoW for a code", self.watch, self.watched),
                 ("Keep on top", "Stays in front of other windows", self.on_top,
                  lambda: self.root.attributes("-topmost", self.on_top.get()))):
             row = ctk.CTkFrame(c, fg_color="transparent")
@@ -542,10 +785,35 @@ class App:
 
     def idle(self):
         if not self.busy:
-            self.set_state("paused" if self.paused.get() else "waiting")
+            self.set_state("paused" if self.paused.get() else "waiting",
+                           "Watching the corner of WoW for a question." if self.screen.on else None)
+
+    def watched(self):
+        self.remember()
+        self.tune()
+        self.idle()
+
+    def tune(self):
+        self.screen.on = self.watch.get() and not self.paused.get()
+
+    def beside_game(self, width, height):
+        """Where the popup goes: right side of the game window, a bit above the middle."""
+        if self.screen.game:
+            box = (ctypes.c_long * 4)()
+            if self.screen.u.GetClientRect(self.screen.game, box):
+                x, y = self.screen.corner(self.screen.game)
+                return x + max(0, box[2] - width - 24), y + max(0, (box[3] - height) // 3)
+        return self.root.winfo_screenwidth() - width - 24, (self.root.winfo_screenheight() - height) // 3
+
+    def back_to_game(self):
+        if self.screen.game:
+            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(self.screen.game))
+
+    def chats(self):
+        return [self.chat] + ([self.popup.chat] if self.popup and self.popup.shown else [])
 
     # -- messages -----------------------------------------------------------------
-    def add(self, widget, **pack):
+    def add(self, widget, chat, **pack):
         if self.empty:
             self.empty.destroy()
             self.empty = None
@@ -553,16 +821,21 @@ class App:
         self.messages.append(widget)
         while len(self.messages) > KEEP_MESSAGES:
             self.messages.pop(0).destroy()
-        self.root.after(60, lambda: self.chat._parent_canvas.yview_moveto(1.0))
+        self.root.after(60, lambda: chat._parent_canvas.yview_moveto(1.0))
 
     def bubble(self, text, mine=False, color=None, ink=INK):
-        box = self.ctk.CTkFrame(self.chat, fg_color=color or (MINE if mine else CARD), corner_radius=14)
-        self.wrap(self.label(box, text, color=ink), lambda w: int(w * 0.74)).pack(padx=14, pady=8)
-        self.add(box, anchor="e" if mine else "w")
+        for chat in self.chats():
+            box = self.ctk.CTkFrame(chat, fg_color=color or (MINE if mine else CARD), corner_radius=14)
+            self.wrap(self.label(box, text, color=ink), lambda w: int(w * 0.74)).pack(padx=14, pady=8)
+            self.add(box, chat, anchor="e" if mine else "w")
 
     def gear_card(self, item, answer):
+        for chat in self.chats():
+            self.draw_gear(chat, item, answer)
+
+    def draw_gear(self, chat, item, answer):
         ctk = self.ctk
-        box = ctk.CTkFrame(self.chat, fg_color=CARD, corner_radius=14)
+        box = ctk.CTkFrame(chat, fg_color=CARD, corner_radius=14)
         self.wrap(self.label(box, item["name"], size=17, bold=True, color=ITEM), lambda w: w - 80).pack(
             anchor="w", padx=16, pady=(12, 0 if item["note"] else 8))
         if item["note"]:
@@ -581,7 +854,7 @@ class App:
         if answer["rest"]:
             ctk.CTkFrame(box, fg_color=LINE, height=2, corner_radius=0).pack(fill="x")
             self.wrap(self.label(box, answer["rest"], size=13), lambda w: w - 80).pack(anchor="w", padx=16, pady=10)
-        self.add(box, fill="x")
+        self.add(box, chat, fill="x")
 
     # -- background work ------------------------------------------------------------
     def background(self, work, done):
@@ -595,7 +868,12 @@ class App:
         threading.Thread(target=run, daemon=True).start()
 
     def tick(self):
+        self.tune()
         try:
+            while not self.spotted.empty():
+                found = parse(self.spotted.get())
+                if found and not self.paused.get():
+                    self.from_screen(*found)
             if self.paused.get():
                 self.clip.seen = self.clip.skip()
             else:
@@ -666,25 +944,37 @@ class App:
 
     def remember(self, _choice=None):
         self.ctk.set_appearance_mode(THEMES[self.theme.get()])
-        save_settings({"model": self.model.get(), "effort": self.effort.get(), "theme": self.theme.get()})
+        save_settings({"model": self.model.get(), "effort": self.effort.get(), "theme": self.theme.get(),
+                       "watch": self.watch.get()})
 
     # -- questions --------------------------------------------------------------------
-    def question(self, qid, body):
+    def from_screen(self, qid, body):
+        if qid in self.answers:
+            return
+        if not self.popup:
+            self.popup = Popup(self)
+        self.popup.show()
+        self.question(qid, body, screen=True)
+
+    def question(self, qid, body, screen=False):
         if qid in self.answers:  # copied the same question again
             self.deliver(qid, self.answers[qid])
         elif self.busy:
-            self.status.configure(text="Still on the last question. Copy this one again afterwards.")
+            if screen:
+                self.bubble("Still on the last question. Ask this one again afterwards.", color=WARN_BG, ink=WARN)
+            self.status.configure(text="Still on the last question. Ask this one again afterwards.")
         else:
             model, effort, body = split_options(body)
             asked = body.split("\n", 1)[0].replace("Question: ", "", 1)
             self.bubble(asked.split("? ")[0] + "?" if "? " in asked and "equipment sets" in asked else asked, mine=True)
-            self.start(qid, body, True, model, effort)
+            self.start(qid, body, not screen, model, effort)
 
-    def ask_typed(self):
-        text = self.entry.get().strip()
+    def ask_typed(self, entry=None):
+        entry = entry or self.entry
+        text = entry.get().strip()
         if not text or self.busy:
             return
-        self.entry.delete(0, "end")
+        entry.delete(0, "end")
         self.bubble(text, mine=True)
         self.start(str(int(time.time() * 1000)), "Question: " + text, from_game=False)
 
@@ -695,6 +985,9 @@ class App:
         # A choice made in the game wins. Read here: Tk is not thread-safe.
         model, effort = model or self.model.get(), effort or self.effort.get()
         self.set_state("thinking", "%s, %s effort" % (model.capitalize(), effort))
+        if self.popup:
+            self.popup.keep()
+            self.popup.title.configure(text="Thinking...")
         stamp, history = self.clip.seen, list(self.history)
         self.background(lambda: ask(body, history, model, effort),
                         lambda raw, error: self.finish(qid, body, stamp, from_game, raw, error))
@@ -702,6 +995,9 @@ class App:
     def finish(self, qid, body, stamp, from_game, raw, error):
         self.busy = False
         self.send_button.configure(state="normal")
+        if self.popup:
+            self.popup.title.configure(text="Ask Claude")
+            self.popup.hide_later()
         if error:
             self.bubble(error, color=WARN_BG, ink=WARN)
             self.set_state("problem")

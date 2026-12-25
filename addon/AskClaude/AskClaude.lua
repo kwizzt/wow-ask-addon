@@ -39,11 +39,13 @@ local function trim(s)
 	return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
-local function checksum(s)
+local function sum(s)
 	local h = 7
 	for i = 1, #s do h = (h * 31 + s:byte(i)) % 65521 end
-	return string.format("%04x", h)
+	return h
 end
+
+local function checksum(s) return string.format("%04x", sum(s)) end
 
 local function try(fn, ...)
 	if type(fn) ~= "function" then return nil end
@@ -59,6 +61,80 @@ end
 local function wrap(id, body)
 	body = trim(body)
 	return string.format("[[WOWASK:v1:%s:%d:%s]]\n%s\n[[/WOWASK]]", id, #body, checksum(body), body)
+end
+
+---------------------------------------------------------------------------
+-- The code on screen: black and white squares in the top left corner, shown
+-- for a moment so the app can read a question without copy and paste.
+-- Row 1 is a header, the other rows are data, 8 squares to a byte.
+---------------------------------------------------------------------------
+local COLS, ROWS, CELL = 96, 72, 4 -- CELL is in real screen pixels
+local PAGE = COLS / 8 * (ROWS - 1)
+local PAGE_TIME = 0.12
+local code, cells
+
+local function two(n) return string.char(math.floor(n / 256) % 256, n % 256) end
+
+local function codePages(text)
+	local pages, total = {}, math.ceil(#text / PAGE)
+	for i = 1, total do
+		local data = text:sub((i - 1) * PAGE + 1, i * PAGE)
+		local info = two(AskClaudeDB.count or 0) .. string.char(i, total) .. two(#data)
+		pages[i] = "\165\090WA" .. info .. two(sum(info .. data)) .. data
+	end
+	return pages
+end
+
+local function drawPage(page)
+	for i = 1, COLS * ROWS / 8 do
+		local byte = page:byte(i) or 0
+		for bit = 8, 1, -1 do
+			cells[(i - 1) * 8 + bit]:SetShown(byte % 2 == 1)
+			byte = math.floor(byte / 2)
+		end
+	end
+end
+
+local function buildCode()
+	code = CreateFrame("Frame", nil, UIParent)
+	code:Hide()
+	code:SetFrameStrata("TOOLTIP")
+	code:SetIgnoreParentScale(true)
+	code:SetIgnoreParentAlpha(true)
+	code:SetPoint("TOPLEFT")
+	code:SetSize(COLS * CELL, ROWS * CELL)
+	local back = code:CreateTexture(nil, "BACKGROUND")
+	back:SetAllPoints()
+	back:SetColorTexture(0, 0, 0)
+	cells = {}
+	for row = 0, ROWS - 1 do
+		for col = 0, COLS - 1 do
+			local cell = code:CreateTexture(nil, "ARTWORK")
+			cell:SetColorTexture(1, 1, 1)
+			cell:SetSize(CELL, CELL)
+			cell:SetPoint("TOPLEFT", col * CELL, -row * CELL)
+			cells[#cells + 1] = cell
+		end
+	end
+end
+
+-- Returns false if the text is too long to show.
+local function showCode(text)
+	local pages = codePages(text)
+	if #pages > 40 then return false end
+	if not code then buildCode() end
+	local _, height = GetPhysicalScreenSize()
+	code:SetScale(768 / height) -- one unit is now one real pixel
+	local step, last, elapsed = 1, #pages * (#pages > 8 and 2 or 3), 0
+	drawPage(pages[1])
+	code:SetScript("OnUpdate", function(self, passed)
+		elapsed = elapsed + passed
+		if elapsed < PAGE_TIME then return end
+		elapsed, step = 0, step + 1
+		if step > last then self:Hide() else drawPage(pages[(step - 1) % #pages + 1]) end
+	end)
+	code:Show()
+	return true
 end
 
 ---------------------------------------------------------------------------
@@ -485,6 +561,8 @@ local cards, contentHeight = {}, 0
 local view, content, prompt, hint, topic
 
 local ASK_HINT = "Type a question. Shift+click or Ctrl+click an item to link it."
+local SENT_HINT = "Sent. If the app doesn't open an answer, press Send here to copy the question instead."
+local unanswered -- the last question sent by code, kept in case the app missed it
 local WAIT_HINT = "Copied. When you hear the chime, click here and press Ctrl+V."
 
 -- The choices the app accepts. Nothing picked means the app's own settings apply.
@@ -708,14 +786,29 @@ local function send()
 	if state == "copy" then selectPayload() return end
 	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
 	local question = box:GetText()
+	if trim(plain(question)) == "" and unanswered then
+		state, payload, body = "copy", unanswered.payload, unanswered.body
+		unanswered = nil
+		setStatus("Question ready")
+		sendButton:SetText("Select again")
+		selectPayload()
+		return
+	end
 	if trim(plain(question)) == "" then complain("Type a question first.") return end
 	quickCheck = nil
 	body = buildBody(question)
 	payload = wrap(newID(), choiceLine() .. body)
-	hovered = nil
-	state = "copy"
+	hovered, unanswered = nil, nil
 	questionCard(question)
 	if quickCheck then quickCard(quickCheck) end
+	if AskClaudeDB.screen and showCode(payload) then
+		unanswered = {payload = payload, body = body}
+		toAsk(SENT_HINT)
+		setStatus("Waiting for the answer")
+		box:ClearFocus()
+		return
+	end
+	state = "copy"
 	setStatus("Question ready")
 	sendButton:SetText("Select again")
 	selectPayload()
@@ -737,6 +830,7 @@ local function readReply(text)
 	if not start then return false end
 	local reply = text:sub(start):match("^%[%[WOWANS:v1:%d+%]%]\n?(.-)\n?%[%[/WOWANS%]%]")
 	if not reply then return true end
+	unanswered = nil
 	answerCard(trim(reply:gsub("||", "/"):gsub("|", "/")))
 	toAsk()
 	setStatus("Answer ready", GREEN)
@@ -909,6 +1003,10 @@ local function build()
 					function(v) pick(key, v) end, choice[1])
 			end
 		end
+		root:CreateDivider()
+		root:CreateTitle("Sending")
+		root:CreateCheckbox("Send without copying (test)", function() return AskClaudeDB.screen end,
+			function() AskClaudeDB.screen = not AskClaudeDB.screen end)
 	end)
 	toAsk()
 end

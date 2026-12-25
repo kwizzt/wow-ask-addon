@@ -27,4 +27,5 @@ irm https://raw.githubusercontent.com/kwizzt/wow-ask-addon/main/setup.ps1 | iex
 ## Good to know
 
 - While the app is open and not paused, it checks everything you copy for the addon's marker. Unmarked text is dropped: not saved, logged or sent.
+- **Watch the game** (a test, off by default) lets you ask without copying. While WoW is in front, the app looks at a thin strip in the game's top left corner four times a second for the addon's code. Pictures are never saved or sent.
 - Blizzard has not approved the companion app. Use it at your own risk.

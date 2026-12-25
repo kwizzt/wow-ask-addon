@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.0
+
+- Test: send questions without copying. Turn on Watch the game in the app's Settings, and "Send without copying" in the game window's menu. The app reads a code the addon shows in the corner of the game and opens the answer in a small window over it, where you can keep chatting. Off by default.
+
 ## 0.7.0
 
 - A new look, with dark and light themes.

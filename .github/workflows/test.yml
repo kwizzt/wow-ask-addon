@@ -24,6 +24,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: window
-          path: dist/window.png
+          path: dist/*.png
       - if: failure()
         run: Get-Content dist\setup.log -Tail 60 -ErrorAction SilentlyContinue

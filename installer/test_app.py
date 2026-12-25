@@ -82,4 +82,54 @@ for page in ("settings", "setup", "chat"):
     pump(0.3)
 assert not faults, faults
 print("clipboard round trip, unmarked text and pause: ok")
+
+# Watch the game: a stand-in game window shows the code, and nothing is copied.
+import ctypes.wintypes
+user = ctypes.WinDLL("user32")
+question = "Question: Is this an upgrade for any of my equipment sets? \u00e9\n\nLinked item (ID 1):\nFlame Wrath\n" + "Strength 9\n" * 300
+question = question.strip()
+with open("dist/code.txt", "w", encoding="utf-8", newline="") as f:
+    f.write(block(question, 77).replace("\r", ""))
+root.attributes("-topmost", False)
+before, stamp = len(asked), app.clip.stamp()
+game = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "fake_game.py"), sys.argv[1], "dist/code.txt"])
+pump(2)
+handle = user.FindWindowW(None, "World of Warcraft")
+user.keybd_event(0x12, 0, 0, 0), user.keybd_event(0x12, 0, 2, 0)  # lets a test bring another window forward
+user.SetForegroundWindow(handle)
+pump(3)
+assert len(asked) == before, "watched the game while the setting was off"
+game.kill()
+app.watch.set(True)
+app.watched()
+game = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "fake_game.py"), sys.argv[1], "dist/code.txt"])
+pump(2)
+handle = user.FindWindowW(None, "World of Warcraft")
+user.keybd_event(0x12, 0, 0, 0), user.keybd_event(0x12, 0, 2, 0)
+user.SetForegroundWindow(handle)
+start = time.perf_counter()
+for _ in range(50):
+    app.screen.grab(handle, 1)
+print("one look at the game: %.2f ms" % ((time.perf_counter() - start) * 20))
+pump(6)
+assert len(asked) == before + 1 and asked[-1] == question, "code on screen was missed"
+assert app.popup and app.popup.shown, "no popup"
+assert app.screen.in_front(), "the popup took the keyboard from the game"
+assert app.clip.stamp() == stamp, "the clipboard was changed"
+subprocess.run(["powershell", "-NoProfile", "-Command", """
+Add-Type -AssemblyName System.Drawing
+$b = New-Object Drawing.Bitmap 1024, 768
+[Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+$b.Save("$PWD\\dist\\popup.png")"""], env={k: v for k, v in os.environ.items() if k != "PSMODULEPATH"})
+app.popup.click(None)
+app.popup.entry.insert(0, "and at 60?")
+app.popup.send()
+pump(1)
+assert asked[-1] == "Question: and at 60?" and app.popup.shown, "follow-up in the popup failed"
+app.popup.close()
+pump(0.5)
+assert app.screen.in_front(), "closing the popup did not return to the game"
+game.kill()
+assert not faults, faults
+print("code on screen, popup, follow-up and setting off: ok")
 root.destroy()
