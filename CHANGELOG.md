@@ -3,6 +3,8 @@
 ## 0.8.1
 
 - Fixed: the copied text no longer covers "Press Ctrl+C to ask" in the game.
+- You can pick which equipment sets to compare gear with, in the in-game box's menu. Sets with fewer than 8 items start unticked.
+- Sets that use the same item get one verdict together.
 - The popup fades and slides in and out instead of blinking, and has rounded corners on Windows 11.
 
 ## 0.8.0
