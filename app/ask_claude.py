@@ -176,9 +176,12 @@ def claude_state():
 
 def install_claude():
     """Run Anthropic's own installer."""
+    env = clean_env()
+    env.pop("PSModulePath", None)  # one inherited from PowerShell 7 breaks Windows PowerShell
     p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                         "irm https://claude.ai/install.ps1 | iex"], capture_output=True, text=True,
-                       errors="replace", timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                       errors="replace", timeout=900, env=env,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if not find_claude():
         raise RuntimeError("Claude Code didn't install.\n" + (p.stdout + p.stderr).strip()[-600:])
 
