@@ -1,4 +1,5 @@
 """A window named like the game that shows the addon's code, for the tests."""
+import os
 import sys
 import tkinter
 
@@ -37,8 +38,15 @@ def step(n):
         canvas.itemconfigure(shown, state="hidden")
 
 
-root.lift()
-root.focus_force()
-root.after(3000, step, 0)
-root.after(25000, root.destroy)
+
+
+def wait():  # the test says when
+    if os.path.exists("dist/go"):
+        step(0)
+    else:
+        root.after(50, wait)
+
+
+wait()
+root.after(60000, root.destroy)
 root.mainloop()

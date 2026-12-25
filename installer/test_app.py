@@ -92,26 +92,42 @@ with open("dist/code.txt", "w", encoding="utf-8", newline="") as f:
     f.write(block(question, 77).replace("\r", ""))
 root.attributes("-topmost", False)
 before, stamp = len(asked), app.clip.stamp()
-game = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "fake_game.py"), sys.argv[1], "dist/code.txt"])
-pump(2)
-handle = user.FindWindowW(None, "World of Warcraft")
-user.keybd_event(0x12, 0, 0, 0), user.keybd_event(0x12, 0, 2, 0)  # lets a test bring another window forward
-user.SetForegroundWindow(handle)
+
+
+def play():
+    """Open the stand-in game, bring it to the front and have it show the code."""
+    if os.path.exists("dist/go"):
+        os.remove("dist/go")
+    here = os.path.dirname(os.path.abspath(__file__))
+    process = subprocess.Popen([sys.executable, os.path.join(here, "fake_game.py"), sys.argv[1], "dist/code.txt"])
+    for _ in range(40):
+        pump(0.5)
+        window = user.FindWindowW(None, "World of Warcraft")
+        if window and user.IsWindowVisible(window):
+            user.keybd_event(0x12, 0, 0, 0), user.keybd_event(0x12, 0, 2, 0)  # lets a test change the front window
+            user.SetForegroundWindow(window)
+            pump(0.5)
+            if app.screen.in_front():
+                open("dist/go", "w").close()
+                return process, window
+    raise AssertionError("the stand-in game never came to the front")
+
+
+game, _ = play()
 pump(3)
 assert len(asked) == before, "watched the game while the setting was off"
 game.kill()
+game.wait()
 app.watch.set(True)
 app.watched()
-game = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "fake_game.py"), sys.argv[1], "dist/code.txt"])
-pump(2)
-handle = user.FindWindowW(None, "World of Warcraft")
-user.keybd_event(0x12, 0, 0, 0), user.keybd_event(0x12, 0, 2, 0)
-user.SetForegroundWindow(handle)
+game, handle = play()
+pump(6)
 start = time.perf_counter()
 for _ in range(50):
     app.screen.grab(handle, 1)
 print("one look at the game: %.2f ms" % ((time.perf_counter() - start) * 20))
-pump(6)
+if len(asked) == before:
+    print("missed:", app.screen.in_front(), app.screen.corner(handle), app.screen.grab(handle, 1)[:12], app.spotted.qsize())
 assert len(asked) == before + 1 and asked[-1] == question, "code on screen was missed"
 assert app.popup and app.popup.shown, "no popup"
 assert app.screen.in_front(), "the popup took the keyboard from the game"

@@ -724,7 +724,7 @@ class App:
 
         c = card()
         choice(c, "Model", self.model, MODELS)
-        choice(c, "Thinking effort", self.effort, EFFORTS, "Higher uses more of your plan. The game window can override both.")
+        choice(c, "Thinking effort", self.effort, EFFORTS, "Higher is slower and uses more of your plan.")
         choice(card(), "Theme", self.theme, THEMES)
 
         c = card()
