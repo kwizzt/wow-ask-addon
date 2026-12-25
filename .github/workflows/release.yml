@@ -8,7 +8,11 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Plain git instead of actions/checkout@v4, which failed on this SHA-256 repository.
+      - name: Get the code
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check version and code
         run: |
           V="$(sed -n 's/^VERSION = "\([0-9.]*\)"$/\1/p' app/ask_claude.py)"
@@ -24,4 +28,4 @@ jobs:
         run: |
           git archive --prefix=AskClaude/ -o AskClaude.zip HEAD addon app install.py README.txt
           awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
-          gh release create "v$V" AskClaude.zip --target "$GITHUB_SHA" --title "$V" --notes-file notes.txt
+          gh release create "v$V" AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt
