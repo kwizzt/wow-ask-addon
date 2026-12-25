@@ -158,10 +158,11 @@ fn begin(app: &AppHandle, id: String, body: &str) {
         app.state::<Shared>().lock().unwrap().details = details.to_string();
     }
     let item = protocol::linked_item(body).map(|(name, note)| Item { name, note });
-    start(app, id, protocol::shown_question(body), item, body.to_string(), model, effort);
+    start(app, id, true, protocol::shown_question(body), item, body.to_string(), model, effort);
 }
 
-fn start(app: &AppHandle, id: String, shown: String, item: Option<Item>, body: String, model: Option<String>, effort: Option<String>) {
+#[allow(clippy::too_many_arguments)]
+fn start(app: &AppHandle, id: String, fresh: bool, shown: String, item: Option<Item>, body: String, model: Option<String>, effort: Option<String>) {
     let saved = settings();
     let (model, effort) = (model.unwrap_or(saved.model), effort.unwrap_or(saved.effort));
     let shared = app.state::<Shared>();
@@ -170,7 +171,7 @@ fn start(app: &AppHandle, id: String, shown: String, item: Option<Item>, body: S
         chat.asking = Some(id.clone());
         (chat.history.clone(), chat.round)
     };
-    let _ = app.emit("question", json!({ "text": shown, "item": item }));
+    let _ = app.emit("question", json!({ "text": shown, "item": item, "fresh": fresh }));
     let app = app.clone();
     std::thread::spawn(move || {
         let current = |app: &AppHandle| app.state::<Shared>().lock().unwrap().round == round;
@@ -222,7 +223,7 @@ fn typed(app: AppHandle, text: String) -> bool {
         }
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    start(&app, format!("typed{now}"), text.trim().to_string(), None, body, None, None);
+    start(&app, format!("typed{now}"), false, text.trim().to_string(), None, body, None, None);
     true
 }
 

@@ -8,6 +8,7 @@ const FADE = 180, GROW = 300, LINGER = 20000;
 
 let room = 560, open = false, used = false, busy = false, over = false;
 let turn = null;                           // the question being answered
+let first = null, stick = true;            // where the visible part starts; whether to keep it in place
 let fadeTimer, hideTimer, shrinkTimer, windowHeight = 0;
 
 /* ---- size: the window follows the panel, so the game stays clickable around it ---- */
@@ -18,7 +19,8 @@ function setWindow(height) {
 }
 function fit() {
   const fixed = panel.offsetHeight - scroll.offsetHeight;
-  const height = Math.min(Math.ceil(fixed + turns.offsetHeight), room);
+  const above = first ? first.offsetTop : 0; // older questions stay out of sight: scroll up for them
+  const height = Math.min(Math.ceil(fixed + turns.offsetHeight - above), room);
   const needed = height + TOP + BOTTOM;
   clearTimeout(shrinkTimer);
   if (needed > windowHeight) setWindow(Math.ceil(needed / 80) * 80);      // grow ahead, in steps
@@ -76,15 +78,22 @@ function add(tag, className, words, parent) {
   parent.append(made);
   return made;
 }
-function atEnd() { return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40; }
-function toEnd() { scroll.scrollTop = scroll.scrollHeight; }
+/* A question from the game shows from its top. A follow-up keeps its end in view. */
+function place() {
+  if (!stick) return;
+  const followUp = first !== turns.lastElementChild;
+  scroll.scrollTop = followUp ? scroll.scrollHeight : first ? first.offsetTop + 1 : 0;
+}
+new ResizeObserver(place).observe(scroll);
+scroll.addEventListener('wheel', () => { stick = false; }, { passive: true });
+scroll.addEventListener('pointerdown', (e) => { if (e.offsetX > scroll.clientWidth) stick = false; });
 
 function setBusy(on, words) {
   busy = on;
   panel.classList.toggle('busy', on);
   title.textContent = words || (on ? 'Thinking' : 'Ask Claude');
 }
-function question({ text: asked, item }) {
+function question({ text: asked, item, fresh }) {
   if (turn) {                              // the next one can start before the last has finished flowing
     turn.shown = turn.full.length;
     draw(turn);
@@ -100,10 +109,12 @@ function question({ text: asked, item }) {
   }
   turn = { box, rows: [], words: add('div', 'text', undefined, box), full: '', shown: 0, done: false, failed: false };
   while (turns.children.length > 30) turns.firstChild.remove();
+  if (fresh || !first || !first.isConnected) first = box;
+  stick = true;
   setBusy(true);
   stopCounting();
   fit();
-  toEnd();
+  place();
 }
 
 const VERDICT = /^\W*VERDICT\s*\|\s*(.+?)\s*\|\s*\W*(UPGRADE|SIDEGRADE|SKIP)\b\W*?\|\s*(.*)$/i;
@@ -138,11 +149,10 @@ function flow() {
   if (!t) { flowing = false; return; }
   const left = t.full.length - t.shown;
   if (left > 0) {
-    const follow = atEnd();
     t.shown += still.matches || document.hidden ? left : Math.max(2, Math.ceil(left / 14));
     draw(t);
     fit();
-    if (follow) toEnd();
+    place();
   }
   if (t.shown < t.full.length) { requestAnimationFrame(flow); return; }
   flowing = false;
@@ -187,7 +197,7 @@ $('ask').addEventListener('submit', async (e) => {
 $('close').addEventListener('click', hide);
 $('new').addEventListener('click', () => {
   invoke('new_chat');
-  turn = null;
+  turn = first = null;
   turns.replaceChildren();
   setBusy(false);
   text.placeholder = 'Ask a question';
