@@ -5,7 +5,7 @@ BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item, or type"
 BINDING_NAME_ASKCLAUDE_OPEN = "Type a question"
 
 local HOVER_QUESTION = "What is this item for, and can I safely destroy or sell it? If it is left over from a quest, use the quest check below."
-local GEAR_QUESTION = "Is this an upgrade for any of my equipment sets? Give a separate verdict for each set, with what I'd gain and lose."
+local GEAR_QUESTION = "Is this an upgrade for any of my equipment sets? Give one verdict for each set heading under the item, with what I'd gain and lose."
 local WORN_QUESTION = "Is this an upgrade over what I'm wearing? Say what I'd gain and lose."
 local MAX_LINKS = 5
 local MAX_STORED = 200 -- different items listed for each bag or bank list
@@ -372,6 +372,39 @@ local function equipmentSets()
 	return sets
 end
 
+-- Whether to compare gear with a set. Until you choose, sets with only a few items are left out.
+local function isCompared(set)
+	local choice = AskClaudeDB.sets and AskClaudeDB.sets[set.name]
+	if choice ~= nil then return choice end
+	local count = 0
+	for _ in pairs(set.items) do count = count + 1 end
+	return count >= 8
+end
+
+local function comparedSets()
+	local out = {}
+	for _, set in ipairs(equipmentSets()) do
+		if isCompared(set) then out[#out + 1] = set end
+	end
+	return out
+end
+
+-- Sets that use the same items in these slots get one verdict together, such as "Ret, Fishing".
+local function groupSets(slots)
+	local groups, byItems = {}, {}
+	for _, set in ipairs(comparedSets()) do
+		local key = ""
+		for _, slot in ipairs(slots) do key = key .. (set.items[slot] or "-") .. " " end
+		if byItems[key] then
+			byItems[key].name = byItems[key].name .. ", " .. set.name
+		else
+			byItems[key] = {name = set.name, items = set.items}
+			groups[#groups + 1] = byItems[key]
+		end
+	end
+	return groups
+end
+
 -- Find your own copy, so enchants and random stats are included.
 local function ownedLink(id)
 	for slot = 1, 18 do
@@ -401,7 +434,7 @@ local function describeItem(link, parts)
 	end
 
 	local covered = {} -- item ID -> the sets already described with it
-	for _, set in ipairs(equipmentSets()) do
+	for _, set in ipairs(groupSets(slots)) do
 		local found = false
 		for _, slot in ipairs(slots) do
 			local current = set.items[slot]
@@ -465,7 +498,7 @@ local function character()
 		if usable(link) then gear[#gear + 1] = plain(link) end
 	end
 	if #gear > 0 then parts[#parts + 1] = "Equipped gear: " .. table.concat(gear, ", ") end
-	for _, set in ipairs(equipmentSets()) do
+	for _, set in ipairs(comparedSets()) do
 		local names = {}
 		for slot = 1, 18 do
 			local id = set.items[slot]
@@ -870,6 +903,18 @@ local function buildTyping()
 					function(v) AskClaudeDB[key] = v end, choice[1])
 			end
 		end
+		local sets = equipmentSets()
+		if #sets > 0 then
+			root:CreateDivider()
+			root:CreateTitle("Compare gear with")
+		end
+		for _, set in ipairs(sets) do
+			root:CreateCheckbox(set.name, function() return isCompared(set) end, function()
+				local compared = isCompared(set)
+				AskClaudeDB.sets = AskClaudeDB.sets or {}
+				AskClaudeDB.sets[set.name] = not compared
+			end)
+		end
 		root:CreateDivider()
 		root:CreateTitle("Sending")
 		root:CreateCheckbox("Send without copying (test)", function() return AskClaudeDB.screen end,
@@ -998,7 +1043,7 @@ function AskClaude_AskHovered()
 		hovered = {id = idOf(link), lines = lines}
 		local question = HOVER_QUESTION
 		if slotsFor(link) then
-			question = #equipmentSets() > 0 and GEAR_QUESTION or WORN_QUESTION
+			question = #comparedSets() > 0 and GEAR_QUESTION or WORN_QUESTION
 		end
 		ask(link .. " " .. question, false)
 	end)

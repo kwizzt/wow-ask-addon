@@ -23,7 +23,8 @@ USING IT
               window over the game. Click in it to ask more.
               Play in windowed fullscreen, or it may stay behind the game.
    Gear:      same key. It compares the item with each set saved in the
-              game's Equipment Manager, such as Ret and Prot.
+              game's Equipment Manager, such as Ret and Prot. Pick which ones in
+              the menu next to Send.
    Quest item: same key. The box says right away whether a quest still needs
               it, using Questie's data. No copying needed for that part.
               Ready about 15-30 seconds after you log in.
