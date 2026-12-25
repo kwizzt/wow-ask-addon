@@ -511,8 +511,7 @@ local function countItems(containers)
 	return #out > 0 and table.concat(out, ", ") or "nothing recorded"
 end
 
--- {name = "my" or "my Mage alt's", bags = ..., bank = ...}, this character first.
--- Alts go by class, so no character names are sent.
+-- {name = "Anna (this character)" or "Bert (Mage alt)", bags = ..., bank = ...}, this one first.
 local function characters()
 	local api = Syndicator and Syndicator.API
 	if not api then return nil, "not available (Baganator or Syndicator isn't loaded)" end
@@ -523,10 +522,11 @@ local function characters()
 		local tabs = type(record.bankTabs) == "table" and next(record.bankTabs) and record.bankTabs
 		list[#list + 1] = {name = name, bags = record.bags, bank = tabs or record.bank}
 	end
+	local function called(info) return usable(info.character) and plain(info.character) or "Unnamed" end
 	local list, here = {}, mine.details or {}
-	add(list, mine, "my")
+	add(list, mine, called(here) .. " (this character)")
 
-	local keys, used = try(api.GetAllCharacters) or {}, {}
+	local keys = try(api.GetAllCharacters) or {}
 	table.sort(keys)
 	for _, key in ipairs(keys) do
 		local record = key ~= current and try(api.GetByCharacterFullName, key)
@@ -534,12 +534,10 @@ local function characters()
 		-- Characters you hid in Baganator stay out.
 		if type(info) == "table" and not (type(info.show) == "table" and info.show.inventory == false) then
 			local token = info.className or "?"
-			local name = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token] or token
-			used[token] = (used[token] or 0) + 1
-			if used[token] > 1 then name = name .. " " .. used[token] end
-			local far = info.realmNormalized ~= here.realmNormalized and " (another realm)"
-				or info.faction ~= here.faction and " (other faction)" or ""
-			add(list, record, "my " .. name .. " alt" .. far .. "'s")
+			local class = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token] or token
+			local far = info.realmNormalized ~= here.realmNormalized and ", another realm"
+				or info.faction ~= here.faction and ", other faction" or ""
+			add(list, record, called(info) .. " (" .. class .. " alt" .. far .. ")")
 		end
 	end
 	return list
@@ -554,7 +552,7 @@ local function whereIs(id)
 		for _, place in ipairs({"bags", "bank"}) do
 			local count = 0
 			eachItem(who[place], function(item, n) if item == id then count = count + n end end)
-			if count > 0 then out[#out + 1] = count .. " in " .. who.name .. " " .. place end
+			if count > 0 then out[#out + 1] = count .. " in " .. place .. " of " .. who.name end
 		end
 	end
 	local name = try(C_Item and C_Item.GetItemNameByID, id)
@@ -566,8 +564,8 @@ local function storage()
 	local out = {"\nWhat I have stored (banks as of each character's last visit):"}
 	local list, problem = characters()
 	for _, who in ipairs(list or {}) do
-		out[#out + 1] = "In " .. who.name .. " bags: " .. countItems(who.bags)
-		out[#out + 1] = "In " .. who.name .. " bank: " .. countItems(who.bank)
+		out[#out + 1] = "Bags of " .. who.name .. ": " .. countItems(who.bags)
+		out[#out + 1] = "Bank of " .. who.name .. ": " .. countItems(who.bank)
 	end
 	if problem then out[#out + 1] = "Bags and banks: " .. problem end
 	return table.concat(out, "\n")

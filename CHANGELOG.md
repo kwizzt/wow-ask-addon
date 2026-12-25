@@ -6,7 +6,7 @@
 - Ctrl+Shift+Space shows or hides that window. You can change the keys in Settings.
 - A small box replaces the big in-game window. One key does both jobs: over an item it asks about it, and anywhere else you can type a question.
 - Questions you type in the app include your character's details from your last question in the game.
-- "Send bags and banks" now covers your alts, listed by class. Asking about an item sends only where you have it, and the full lists go only with questions you type.
+- "Send bags and banks" now covers your alts, listed by name. Asking about an item sends only where you have it, and the full lists go only with questions you type.
 - Test, off by default: send questions without copying. Turn on Watch the game in the app's Settings, and "Send without copying" in the in-game box's menu. The app then reads a code the addon shows in the corner of the game.
 
 ## 0.7.0

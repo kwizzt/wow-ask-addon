@@ -40,7 +40,8 @@ USING IT
 
 GOOD TO KNOW
    - Ctrl+C sends the question to Claude, along with your level, race, class,
-     zone, professions, gear and equipment sets. Character names aren't included.
+     zone, professions, gear and equipment sets. Character names go along
+     only when "Send bags and banks" is ticked.
    - For non-gear items it also sends the quests that use the item. If Questie
      has none, it sends the ID numbers of the quests you've completed.
    - The app asks GitHub every few hours if there is a newer version. It only
