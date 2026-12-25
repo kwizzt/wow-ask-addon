@@ -2,6 +2,9 @@
 
 Copies the addon into WoW Forever's AddOns folder, copies the app into your own
 AppData folder, and adds Desktop and Start menu shortcuts. Safe to run again to update.
+
+  --window   show problems in a message box (used by AskClaudeSetup.exe)
+  --remove   take the addon and shortcuts away again (used when uninstalling)
 """
 import os
 import shutil
@@ -12,8 +15,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FLAVOR = "_forever_"
 
 
+def app_folder():
+    return os.path.join(os.environ["LOCALAPPDATA"], "AskClaude")
+
+
+def remembered():
+    """The WoW Forever folder used last time."""
+    try:
+        with open(os.path.join(app_folder(), "wow-folder.txt"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def candidates():
     """Folders that may be the main World of Warcraft folder."""
+    if remembered():
+        yield remembered()
     try:
         import winreg
         for key in (r"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft",
@@ -69,11 +87,29 @@ def install_addon(forever):
     return target
 
 
-def install_app(base):
-    target = os.path.join(base, "AskClaude")
+def install_app(target):
     os.makedirs(target, exist_ok=True)
     shutil.copy(os.path.join(HERE, "app", "ask_claude.py"), target)
     return os.path.join(target, "ask_claude.py")
+
+
+def remove():
+    """Delete only the files this setup added."""
+    forever = remembered()
+    if forever:
+        addon = os.path.join(forever, "Interface", "AddOns", "AskClaude")
+        for name in ("AskClaude.lua", "AskClaude.toc", "Bindings.xml"):
+            try:
+                os.remove(os.path.join(addon, name))
+            except OSError:
+                pass
+        try:
+            os.rmdir(addon)  # only succeeds if nothing else is in it
+        except OSError:
+            pass
+    subprocess.run(["powershell", "-NoProfile", "-Command", "foreach ($place in 'Desktop', 'Programs') {"
+                    " Remove-Item (Join-Path ([Environment]::GetFolderPath($place)) 'Ask Claude.lnk')"
+                    " -ErrorAction SilentlyContinue }"], creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 SHORTCUTS = """
@@ -93,12 +129,15 @@ def make_shortcuts(script):
     env = dict(os.environ, ASK_SCRIPT=script,
                ASK_PYTHON=windowed if os.path.exists(windowed) else sys.executable)
     subprocess.run(["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop';" + SHORTCUTS],
-                   env=env, check=True)
+                   env=env, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def main():
     if sys.platform != "win32":
         sys.exit("This setup is for Windows.")
+    if "--remove" in sys.argv:
+        remove()
+        return
     if not os.path.isdir(os.path.join(HERE, "addon")):
         sys.exit("Unzip the whole AskClaude folder first, then run this again.")
     problems = []
@@ -112,7 +151,10 @@ def main():
     else:
         problems.append("The addon wasn't copied: no %s folder found there." % FLAVOR)
 
-    script = install_app(os.environ["LOCALAPPDATA"])
+    script = install_app(app_folder())
+    if forever:
+        with open(os.path.join(app_folder(), "wow-folder.txt"), "w", encoding="utf-8") as f:
+            f.write(forever)
     print("App installed:   " + script)
     try:
         make_shortcuts(script)
@@ -122,6 +164,11 @@ def main():
 
     print("\n" + ("\n".join(problems) if problems else
                   "All done. Restart WoW, then open Ask Claude from your desktop and press Test Claude."))
+    if problems and "--window" in sys.argv:
+        from tkinter import Tk, messagebox
+        root = Tk()
+        root.withdraw()
+        messagebox.showwarning("Ask Claude setup", "\n\n".join(problems), parent=root)
     sys.exit(1 if problems else 0)
 
 

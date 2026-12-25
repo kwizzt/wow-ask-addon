@@ -20,7 +20,7 @@ import threading
 import urllib.request
 import zipfile
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 REPO = "kwizzt/wow-ask-addon"
 CHECK_HOURS = 6
 MODELS = ("haiku", "sonnet", "opus")   # each means the newest one your plan offers
@@ -155,16 +155,49 @@ def find_claude():
     return shutil.which("claude") or (local if os.path.exists(local) else None)
 
 
+def clean_env():
+    env = dict(os.environ)
+    env.pop("ANTHROPIC_API_KEY", None)  # use the plan login, not paid API billing
+    return env
+
+
+def claude_state():
+    """'missing', 'signed out' or 'ready'."""
+    exe = find_claude()
+    if not exe:
+        return "missing"
+    p = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, errors="replace",
+                       timeout=60, env=clean_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        return "ready" if json.loads(p.stdout).get("loggedIn") else "signed out"
+    except ValueError:
+        return "ready"  # unclear: let the first question show any problem
+
+
+def install_claude():
+    """Run Anthropic's own installer."""
+    p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                        "irm https://claude.ai/install.ps1 | iex"], capture_output=True, text=True,
+                       errors="replace", timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if not find_claude():
+        raise RuntimeError("Claude Code didn't install.\n" + (p.stdout + p.stderr).strip()[-600:])
+
+
+def sign_in():
+    """Opens the browser. The small console stays visible in case it needs a code."""
+    subprocess.run([find_claude(), "auth", "login", "--claudeai"], env=clean_env(), timeout=900,
+                   creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+
 def ask(body, history=(), model=DEFAULTS["model"], effort=DEFAULTS["effort"]):
     exe = find_claude()
     if not exe:
-        raise RuntimeError("Claude Code isn't installed. See README.txt, step 1.")
+        raise RuntimeError("Claude Code isn't installed yet. Press Install at the top.")
     prompt = ""
     if history:
         prompt = "Earlier in this conversation:\n" + "\n\n".join(
             "%s\nYou answered: %s" % (q, a) for q, a in history) + "\n\nNew message:\n"
-    env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)  # use the plan login, not paid API billing
+    env = clean_env()
     folder = os.path.join(tempfile.gettempdir(), "ask-claude-empty")
     os.makedirs(folder, exist_ok=True)
     try:
@@ -257,6 +290,11 @@ class App:
         self.on_top = tk.BooleanVar(value=False)
         tk.Checkbutton(bar, text="On top", variable=self.on_top,
                        command=lambda: root.attributes("-topmost", self.on_top.get())).pack(side="right")
+        self.setup_bar = tk.Frame(root)
+        self.setup_text = tk.StringVar()
+        tk.Label(self.setup_bar, textvariable=self.setup_text).pack(side="left")
+        self.setup_button = tk.Button(self.setup_bar)
+        self.setup_button.pack(side="right")
         self.update = None
         self.update_bar = tk.Frame(root)
         self.update_text = tk.StringVar()
@@ -278,6 +316,7 @@ class App:
         self.view.pack(fill="both", expand=True, padx=8, pady=(8, 4))
         self.tick()
         self.check_update()
+        self.check_claude()
 
     def background(self, work, done):
         """Run work in a thread, then done(result, error) back on the window's thread."""
@@ -288,6 +327,36 @@ class App:
                 result, error = None, str(e)
             self.jobs.put((done, result, error))
         threading.Thread(target=run, daemon=True).start()
+
+    def check_claude(self):
+        self.background(claude_state, self.show_claude)
+
+    def show_claude(self, state, error):
+        steps = {"missing": ("Step 1 of 2: Claude Code is needed.", "Install", install_claude,
+                             "Installing Claude Code. This can take a few minutes..."),
+                 "signed out": ("Last step: sign in to Claude.", "Sign in", sign_in,
+                                "Finish signing in through your browser...")}
+        if error or state not in steps:
+            if self.setup_bar.winfo_manager():
+                self.setup_bar.pack_forget()
+                self.status.set("Ready. Waiting for a question from the game.")
+            return
+        text, label, work, busy = steps[state]
+        self.setup_text.set(text)
+
+        def start():
+            self.setup_button.configure(state="disabled")
+            self.status.set(busy)
+            self.background(work, done)
+
+        def done(_result, problem):
+            if problem:
+                self.show("Problem", problem)
+                self.status.set("That didn't work. See the message above.")
+            self.check_claude()
+
+        self.setup_button.configure(text=label, command=start, state="normal")
+        self.setup_bar.pack(side="top", fill="x", padx=8, pady=(8, 0), before=self.view_frame)
 
     def check_update(self):
         self.background(find_update, self.show_update)  # offline or no release yet: stay quiet

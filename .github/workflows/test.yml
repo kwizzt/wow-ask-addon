@@ -1,0 +1,25 @@
+name: Test
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY" .
+          sudo apt-get install -y -q lua5.1 && luac5.1 -p addon/AskClaude/AskClaude.lua
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - run: git clone --depth 1 "https://github.com/$env:GITHUB_REPOSITORY" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: ./installer/build.ps1
+      - run: ./installer/test.ps1
+      - if: failure()
+        run: Get-Content dist\setup.log -Tail 60 -ErrorAction SilentlyContinue
