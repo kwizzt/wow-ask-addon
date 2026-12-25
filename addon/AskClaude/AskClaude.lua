@@ -12,7 +12,7 @@ local MAX_STORED = 200 -- different items listed per bags or bank
 
 local frame, box, scroll, sendButton
 local state = "ask" -- "ask" = typing, "copy" = waiting for Ctrl+C
-local payload = ""
+local payload, body = "", ""
 local lastLink, lastLinkTime
 
 ---------------------------------------------------------------------------
@@ -487,6 +487,37 @@ local view, content, prompt, hint, topic
 local ASK_HINT = "Type a question. Shift+click or Ctrl+click an item to link it."
 local WAIT_HINT = "Copied. When you hear the chime, click here and press Ctrl+V."
 
+-- The choices the app accepts. Nothing picked means the app's own settings apply.
+local MODELS = {{"haiku", "Haiku"}, {"sonnet", "Sonnet"}, {"opus", "Opus"}}
+local EFFORTS = {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Xhigh"}, {"max", "Max"}}
+
+local function nameOf(list, value)
+	for _, choice in ipairs(list) do
+		if choice[1] == value then return choice[2] end
+	end
+end
+
+local function choiceText()
+	local model, effort = nameOf(MODELS, AskClaudeDB.model), nameOf(EFFORTS, AskClaudeDB.effort)
+	if model and effort then return model .. ", " .. effort:lower() end
+	return model or (effort and effort .. " effort") or "App settings"
+end
+
+-- The first line of the block, read by the app and not passed on to Claude.
+local function choiceLine()
+	local out = {}
+	if nameOf(MODELS, AskClaudeDB.model) then out[#out + 1] = "model=" .. AskClaudeDB.model end
+	if nameOf(EFFORTS, AskClaudeDB.effort) then out[#out + 1] = "effort=" .. AskClaudeDB.effort end
+	return #out > 0 and ("Options: " .. table.concat(out, " ") .. "\n") or ""
+end
+
+-- The strip beside the portrait says what is happening; the cards name the item.
+local function setStatus(text, color)
+	color = color or GOLD
+	topic:SetText(text)
+	topic:SetTextColor(color[1], color[2], color[3])
+end
+
 local function complain(text) UIErrorsFrame:AddMessage(text, 1, 0.1, 0.1) end
 
 -- The big instruction only shows while waiting for Ctrl+C, the hint only over an empty box.
@@ -594,8 +625,6 @@ local function questionCard(question)
 		end)
 		card:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		frame:SetPortraitToAsset(icon or BOOK)
-		topic:SetText(name)
-		topic:SetTextColor(color[1], color[2], color[3])
 	else
 		local _, h = addText(card, "You", "GameFontNormal", GOLD)
 		card.y = card.y + h + 4
@@ -659,7 +688,8 @@ end
 -- Asking and answering
 ---------------------------------------------------------------------------
 local function toAsk(message)
-	state, payload = "ask", ""
+	state, payload, body = "ask", "", ""
+	setStatus("Items, quests and gear")
 	box:SetText("")
 	sendButton:SetText("Send")
 	hint:SetText(message or ASK_HINT)
@@ -680,13 +710,24 @@ local function send()
 	local question = box:GetText()
 	if trim(plain(question)) == "" then complain("Type a question first.") return end
 	quickCheck = nil
-	payload = wrap(newID(), buildBody(question))
+	body = buildBody(question)
+	payload = wrap(newID(), choiceLine() .. body)
 	hovered = nil
 	state = "copy"
 	questionCard(question)
 	if quickCheck then quickCard(quickCheck) end
+	setStatus("Question ready")
 	sendButton:SetText("Select again")
 	selectPayload()
+end
+
+-- A changed choice also applies to a question that hasn't been copied yet.
+local function pick(key, value)
+	AskClaudeDB[key] = value
+	if state == "copy" then
+		payload = wrap(newID(), choiceLine() .. body)
+		selectPayload()
+	end
 end
 
 -- Returns true if the box holds a reply, complete or still arriving.
@@ -694,10 +735,11 @@ local function readReply(text)
 	text = text:gsub("\r", "")
 	local start = text:find("[[WOWANS:v1:", 1, true)
 	if not start then return false end
-	local body = text:sub(start):match("^%[%[WOWANS:v1:%d+%]%]\n?(.-)\n?%[%[/WOWANS%]%]")
-	if not body then return true end
-	answerCard(trim(body:gsub("||", "/"):gsub("|", "/")))
+	local reply = text:sub(start):match("^%[%[WOWANS:v1:%d+%]%]\n?(.-)\n?%[%[/WOWANS%]%]")
+	if not reply then return true end
+	answerCard(trim(reply:gsub("||", "/"):gsub("|", "/")))
 	toAsk()
+	setStatus("Answer ready", GREEN)
 	box:ClearFocus()
 	return true
 end
@@ -744,13 +786,11 @@ local function build()
 	frame:HookScript("OnHide", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_CLOSE) end)
 	tinsert(UISpecialFrames, "AskClaudeFrame")
 
-	-- The strip beside the portrait names the item being discussed.
 	topic = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 	topic:SetPoint("TOPLEFT", 66, -32)
 	topic:SetPoint("TOPRIGHT", -14, -32)
 	topic:SetJustifyH("LEFT")
 	topic:SetWordWrap(false)
-	topic:SetText("Items, quests and gear")
 
 	local list = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
 	list:SetPoint("TOPLEFT", 10, -62)
@@ -825,6 +865,7 @@ local function build()
 			C_Timer.After(0.2, function() -- let the game finish copying first
 				if state == "copy" and payload == sent then
 					toAsk(WAIT_HINT)
+					setStatus("Waiting for the answer")
 					box:ClearFocus()
 				end
 			end)
@@ -844,9 +885,31 @@ local function build()
 	label:SetText("Send bags and bank")
 
 	sendButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	sendButton:SetSize(120, 24)
+	sendButton:SetSize(104, 24)
 	sendButton:SetPoint("BOTTOMRIGHT", -8, 10)
 	sendButton:SetScript("OnClick", send)
+
+	local menu = CreateFrame("DropdownButton", nil, frame, "WowStyle1DropdownTemplate")
+	menu:SetWidth(150)
+	menu:SetPoint("RIGHT", sendButton, "LEFT", -8, 0)
+	menu:SetSelectionText(choiceText)
+	menu:SetupMenu(function(_, root)
+		root:CreateRadio("Use the app's settings", function()
+			return not (AskClaudeDB.model or AskClaudeDB.effort)
+		end, function()
+			AskClaudeDB.effort = nil
+			pick("model", nil)
+		end)
+		for _, group in ipairs({{"Model", "model", MODELS}, {"Thinking effort", "effort", EFFORTS}}) do
+			local title, key, list = unpack(group)
+			root:CreateDivider()
+			root:CreateTitle(title)
+			for _, choice in ipairs(list) do
+				root:CreateRadio(choice[2], function(v) return AskClaudeDB[key] == v end,
+					function(v) pick(key, v) end, choice[1])
+			end
+		end
+	end)
 	toAsk()
 end
 

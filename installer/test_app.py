@@ -17,8 +17,8 @@ a.install_claude()
 assert a.claude_state() == "signed out", a.claude_state()
 print("Claude Code install and sign-in check: ok")
 a.claude_state = lambda: "ready"
-asked = []
-a.ask = lambda body, *rest: asked.append(body) or (
+asked, picked = [], []
+a.ask = lambda body, history, *choice: asked.append(body) or picked.append(choice) or (
     "VERDICT | Ret | UPGRADE | It is 50% better.\nVERDICT | Prot | SKIP | No shield." if "Linked" in body else "Yes.")
 root = customtkinter.CTk()
 faults = []
@@ -73,6 +73,10 @@ app.entry.insert(0, "and for level 60?")
 app.ask_typed()
 pump(1)
 assert len(asked) == 2 and len(app.history) == 2, "follow-up failed"
+copy(block("Options: model=opus effort=high\nQuestion: which one?", 3))
+pump(3)
+assert asked[-1] == "Question: which one?" and picked[-1] == ("opus", "high"), (asked[-1], picked[-1])
+assert picked[0] == (app.model.get(), app.effort.get()), picked[0]
 for page in ("settings", "setup", "chat"):
     app.show_page(page)
     pump(0.3)

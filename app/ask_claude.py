@@ -144,6 +144,16 @@ def parse(text):
     return m[1], m[4]
 
 
+def split_options(body):
+    """Take the addon's model and effort choice off the top of a question."""
+    m = re.match(r"Options:((?: (?:model|effort)=[a-z]+)+)\n", body)
+    if not m:
+        return None, None, body
+    picked = dict(p.split("=") for p in m[1].split())
+    model, effort = picked.get("model"), picked.get("effort")
+    return model if model in MODELS else None, effort if effort in EFFORTS else None, body[m.end():]
+
+
 def clean(answer):
     """Make text safe to paste into the game."""
     s = answer.replace("\r", "").replace("**", "").replace("`", "")
@@ -472,7 +482,7 @@ class App:
 
         c = card()
         choice(c, "Model", self.model, MODELS)
-        choice(c, "Thinking effort", self.effort, EFFORTS, "Higher is slower and uses more of your plan.")
+        choice(c, "Thinking effort", self.effort, EFFORTS, "Higher uses more of your plan. The game window can override both.")
         choice(card(), "Theme", self.theme, THEMES)
 
         c = card()
@@ -665,9 +675,10 @@ class App:
         elif self.busy:
             self.status.configure(text="Still on the last question. Copy this one again afterwards.")
         else:
+            model, effort, body = split_options(body)
             asked = body.split("\n", 1)[0].replace("Question: ", "", 1)
             self.bubble(asked.split("? ")[0] + "?" if "? " in asked and "equipment sets" in asked else asked, mine=True)
-            self.start(qid, body, from_game=True)
+            self.start(qid, body, True, model, effort)
 
     def ask_typed(self):
         text = self.entry.get().strip()
@@ -677,11 +688,12 @@ class App:
         self.bubble(text, mine=True)
         self.start(str(int(time.time() * 1000)), "Question: " + text, from_game=False)
 
-    def start(self, qid, body, from_game):
+    def start(self, qid, body, from_game, model=None, effort=None):
         self.busy = True
         self.send_button.configure(state="disabled")
         self.copy_button.pack_forget()
-        model, effort = self.model.get(), self.effort.get()  # read here: Tk is not thread-safe
+        # A choice made in the game wins. Read here: Tk is not thread-safe.
+        model, effort = model or self.model.get(), effort or self.effort.get()
         self.set_state("thinking", "%s, %s effort" % (model.capitalize(), effort))
         stamp, history = self.clip.seen, list(self.history)
         self.background(lambda: ask(body, history, model, effort),

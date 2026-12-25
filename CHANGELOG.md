@@ -6,6 +6,7 @@
 - Gear answers show a verdict for each of your sets.
 - You can type follow-up questions in the app.
 - The in-game window now looks like part of WoW, with item icons and verdict cards.
+- You can pick the model and thinking effort in the game window. Until you do, the app's settings apply.
 
 ## 0.6.0
 
