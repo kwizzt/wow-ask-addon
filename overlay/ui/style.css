@@ -1,0 +1,64 @@
+:root {
+  --back: rgba(24, 22, 28, .96); --line: #38353f; --ink: #eceaf0; --soft: #b7b3c0;
+  --go: #4fb8a5; --item: #7db8ff; --up: #6fd3bf; --skip: #f0a08a;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--ink); cursor: default; user-select: none; }
+button, input { font: inherit; color: inherit; }
+button { border: 0; background: transparent; border-radius: 9px; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--go); outline-offset: 1px; }
+
+#panel {
+  position: absolute; top: 16px; left: 24px; width: 412px; height: 112px; display: flex; flex-direction: column;
+  border: 1px solid #4a4652; border-radius: 16px; overflow: hidden; background: var(--back);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .45);
+  opacity: 0; transform: translateX(24px); will-change: transform, opacity;
+  transition: opacity .16s ease-out, transform .16s ease-in, height .28s var(--ease);
+}
+#panel.open { opacity: 1; transform: none; transition: opacity .2s ease-out, transform .26s var(--ease), height .28s var(--ease); }
+
+header { flex: none; display: flex; align-items: center; height: 46px; padding: 0 6px 0 16px; }
+#dot { width: 8px; height: 8px; margin-right: 9px; border-radius: 50%; background: var(--go); pointer-events: none; }
+.busy #dot { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; transform: scale(.7); } }
+#title { flex: 1; font-weight: 600; pointer-events: none; }
+header button { height: 32px; padding: 0 10px; color: var(--soft); transition: background .12s, color .12s; }
+header button:hover { background: #34313a; color: var(--ink); }
+#close { display: grid; place-items: center; width: 34px; padding: 0; }
+
+#scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #57525f transparent; }
+#turns { display: flow-root; }
+.turn { padding-bottom: 4px; animation: rise .24s var(--ease); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.turn + .turn { border-top: 1px solid var(--line); padding-top: 10px; }
+.asked { width: fit-content; max-width: 290px; margin: 0 16px 10px auto; padding: 8px 13px; border-radius: 13px; background: #3a3643; overflow-wrap: anywhere; }
+.item { padding: 0 16px 10px; }
+.item b { display: block; font-size: 17px; font-weight: 600; color: var(--item); }
+.item span { font-size: 13px; color: var(--soft); }
+.verdict { display: flex; padding: 10px 16px; border-top: 1px solid var(--line); animation: rise .28s var(--ease); }
+.verdict > div:first-child { width: 100px; flex: none; padding-right: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.verdict i { display: block; font-size: 13px; font-style: normal; color: var(--soft); }
+.verdict .UPGRADE { color: var(--up); }
+.verdict .SKIP { color: var(--skip); }
+.text { padding: 2px 16px 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; }
+.text:empty { display: none; }
+.verdict + .text { padding-top: 9px; border-top: 1px solid var(--line); }
+.failed { color: var(--skip); }
+
+#ask { flex: none; display: flex; gap: 8px; margin: 0; padding: 10px 12px 12px; }
+#text { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid #57525f; border-radius: 10px; background: #27252b; }
+#text::placeholder { color: #a6a1af; }
+#send { width: 62px; height: 38px; border-radius: 10px; background: var(--go); color: #10211d; font-weight: 600; transition: background .12s, opacity .12s; }
+#send:hover { background: #6bcbb9; }
+.busy #send { opacity: .5; }
+
+#bar { flex: none; height: 2px; background: var(--go); transform: scaleX(0); transform-origin: left; }
+#bar.counting { animation: count 20s linear forwards; }
+@keyframes count { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  #panel, #panel.open { transition: none; transform: none; }
+  .turn, .verdict, .busy #dot { animation: none; }
+}

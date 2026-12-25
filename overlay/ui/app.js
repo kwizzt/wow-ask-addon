@@ -1,0 +1,202 @@
+'use strict';
+const { event: { listen }, core: { invoke } } = window.__TAURI__;
+const $ = (id) => document.getElementById(id);
+const panel = $('panel'), scroll = $('scroll'), turns = $('turns'), text = $('text'), bar = $('bar'), title = $('title');
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const TOP = 16, BOTTOM = 28;               // space around the panel for its shadow
+const FADE = 180, GROW = 300, LINGER = 20000;
+
+let room = 560, open = false, used = false, busy = false, over = false;
+let turn = null;                           // the question being answered
+let fadeTimer, hideTimer, shrinkTimer, windowHeight = 0;
+
+/* ---- size: the window follows the panel, so the game stays clickable around it ---- */
+function setWindow(height) {
+  if (height === windowHeight) return;
+  windowHeight = height;
+  invoke('resize', { height });
+}
+function fit() {
+  const fixed = panel.offsetHeight - scroll.offsetHeight;
+  const height = Math.min(Math.ceil(fixed + turns.offsetHeight), room);
+  const needed = height + TOP + BOTTOM;
+  clearTimeout(shrinkTimer);
+  if (needed > windowHeight) setWindow(Math.ceil(needed / 80) * 80);      // grow ahead, in steps
+  shrinkTimer = setTimeout(() => setWindow(needed), GROW + 60);           // then match exactly
+  panel.style.height = height + 'px';
+}
+
+/* ---- showing and hiding ---- */
+function show({ summoned, empty }) {
+  clearTimeout(fadeTimer);
+  if (!open) {
+    open = true;
+    used = false;
+    fit();
+    requestAnimationFrame(() => requestAnimationFrame(() => panel.classList.add('open')));
+  }
+  text.placeholder = empty ? 'Ask a question' : 'Ask a follow-up';
+  if (summoned) {
+    use();
+    setTimeout(() => text.focus(), 30);
+  } else {
+    linger();
+  }
+}
+function hide() {
+  if (!open) return;
+  open = over = false;                     // no mouseleave comes once the window is gone
+  stopCounting();
+  panel.classList.remove('open');
+  text.blur();
+  invoke('closing');
+  fadeTimer = setTimeout(() => invoke('faded'), still.matches ? 0 : FADE);
+}
+function use() {
+  used = true;
+  stopCounting();
+}
+function stopCounting() {
+  clearTimeout(hideTimer);
+  bar.classList.remove('counting');
+}
+function linger() {                        // an answer nobody touches goes away by itself
+  stopCounting();
+  if (!open || used || busy || over) return;
+  void bar.offsetWidth;                    // restart the animation
+  bar.classList.add('counting');
+  hideTimer = setTimeout(hide, LINGER);
+}
+
+/* ---- messages ---- */
+function add(tag, className, words, parent) {
+  const made = document.createElement(tag);
+  made.className = className;
+  if (words !== undefined) made.textContent = words;
+  parent.append(made);
+  return made;
+}
+function atEnd() { return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40; }
+function toEnd() { scroll.scrollTop = scroll.scrollHeight; }
+
+function setBusy(on, words) {
+  busy = on;
+  panel.classList.toggle('busy', on);
+  title.textContent = words || (on ? 'Thinking' : 'Ask Claude');
+}
+function question({ text: asked, item }) {
+  const box = add('section', 'turn', undefined, turns);
+  if (item) {
+    const head = add('div', 'item', undefined, box);
+    add('b', '', item.name, head);
+    if (item.note) add('span', '', item.note, head);
+  }
+  if (!item || !/upgrade/i.test(asked)) {
+    add('div', 'asked', item ? asked.replace(/^\[[^\]]*\]\s*/, '') : asked, box);
+  }
+  turn = { box, rows: [], words: add('div', 'text', undefined, box), full: '', shown: 0, done: false, failed: false };
+  while (turns.children.length > 30) turns.firstChild.remove();
+  setBusy(true);
+  stopCounting();
+  fit();
+  toEnd();
+}
+
+const VERDICT = /^\W*VERDICT\s*\|\s*(.+?)\s*\|\s*\W*(UPGRADE|SIDEGRADE|SKIP)\b\W*?\|\s*(.*)$/i;
+const MARKS = { UPGRADE: '\u2191 Upgrade', SIDEGRADE: '\u2194 Sidegrade', SKIP: '\u2715 Skip' };
+
+function draw(t) {
+  const lines = t.full.slice(0, t.shown).split('\n'), rest = [];
+  let row = 0;
+  for (const line of lines) {
+    const m = line.match(VERDICT);
+    if (m) {
+      if (!t.rows[row]) {
+        const box = add('div', 'verdict', undefined, t.box);
+        const name = add('div', '', m[1], box), kind = m[2].toUpperCase();
+        add('i', kind, MARKS[kind], name);
+        t.rows[row] = add('div', '', '', box);
+        t.box.append(t.words);
+      }
+      t.rows[row++].textContent = m[3];
+    } else if (t.done || !/^\W*(V|VE|VER|VERD|VERDI|VERDIC|VERDICT\b.*)$/i.test(line)) {
+      rest.push(line);                     // a verdict line still being written waits
+    }
+  }
+  t.words.textContent = rest.join('\n').trim();
+  t.words.classList.toggle('failed', t.failed);
+}
+
+/* Text arrives in bursts: let it out at an even pace. */
+let flowing = false;
+function flow() {
+  const t = turn;
+  if (!t) { flowing = false; return; }
+  const left = t.full.length - t.shown;
+  if (left > 0) {
+    const follow = atEnd();
+    t.shown += still.matches || document.hidden ? left : Math.max(2, Math.ceil(left / 14));
+    draw(t);
+    fit();
+    if (follow) toEnd();
+  }
+  if (t.shown < t.full.length) { requestAnimationFrame(flow); return; }
+  flowing = false;
+  if (t.done) {
+    draw(t);
+    fit();
+    turn = null;
+    setBusy(false);
+    text.placeholder = 'Ask a follow-up';
+    linger();
+  }
+}
+function write(words, done, failed) {
+  if (!turn) return;
+  if (!words.startsWith(turn.full.slice(0, turn.shown))) turn.shown = 0;   // it started over
+  Object.assign(turn, { full: words, done, failed });
+  if (!done) title.textContent = 'Answering';
+  if (!flowing) { flowing = true; document.hidden ? flow() : requestAnimationFrame(flow); }
+}
+
+/* ---- what the app says ---- */
+listen('room', (e) => { room = e.payload; });
+listen('show', (e) => show(e.payload));
+listen('hide', hide);
+listen('question', (e) => question(e.payload));
+listen('searching', () => { if (turn) { turn.full = ''; title.textContent = 'Searching the web'; } });
+listen('partial', (e) => write(e.payload, false, false));
+listen('answer', (e) => write(e.payload.text, true, e.payload.failed));
+listen('notice', (e) => {
+  title.textContent = e.payload;
+  setTimeout(() => { if (title.textContent === e.payload) title.textContent = busy ? 'Thinking' : 'Ask Claude'; }, 5000);
+});
+
+/* ---- what you do ---- */
+$('ask').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const words = text.value.trim();
+  if (!words || busy) return;
+  use();
+  if (await invoke('typed', { text: words })) text.value = '';
+});
+$('close').addEventListener('click', hide);
+$('new').addEventListener('click', () => {
+  invoke('new_chat');
+  turn = null;
+  turns.replaceChildren();
+  setBusy(false);
+  text.placeholder = 'Ask a question';
+  use();
+  fit();
+  text.focus();
+});
+panel.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('#close')) return;
+  if (!used || !document.hasFocus()) invoke('engage');
+  use();
+});
+panel.addEventListener('mouseenter', () => { over = true; stopCounting(); });
+panel.addEventListener('mouseleave', () => { over = false; linger(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+addEventListener('contextmenu', (e) => e.preventDefault());

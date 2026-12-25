@@ -1,0 +1,32 @@
+name: Overlay
+# Builds and tests the Rust version. Download it from the run's page, under Artifacts.
+on:
+  push:
+    branches: [rust]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git clone --depth 1 --branch rust "https://github.com/$env:GITHUB_REPOSITORY" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            overlay/target
+          key: overlay-${{ hashFiles('overlay/Cargo.lock') }}
+      - run: cargo test --release
+        working-directory: overlay
+      - run: cargo build --release --bin ask-claude --features tauri/custom-protocol
+        working-directory: overlay
+      - run: python overlay/test/windows.py overlay/target/release/ask-claude.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AskClaude-overlay-test
+          path: overlay/target/release/ask-claude.exe
