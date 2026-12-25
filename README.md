@@ -4,7 +4,7 @@ An unofficial World of Warcraft: Forever addon for asking Claude about items, qu
 
 - Compares an item with each of your saved equipment sets
 - Checks whether a leftover quest item is still needed (uses Questie's data)
-- Can include your bags and bank (uses Baganator's data)
+- Can include bags and banks, your alts' too (uses Baganator's data)
 
 ## Set up (Windows)
 

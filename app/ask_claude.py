@@ -67,6 +67,9 @@ def keys_name(keys):
     return "+".join([n for bit, n in ((2, "Ctrl"), (1, "Alt"), (4, "Shift")) if held & bit] + [KEY_NAMES[key]])
 
 
+STORED = "\nWhat I have stored ("   # the addon's bag and bank lists: always the last part
+
+
 def load_settings():
     """Saved menu choices, ignoring anything missing or invalid."""
     try:
@@ -206,6 +209,18 @@ def character(body):
     return body[at + 1:] if at >= 0 else ""
 
 
+def lighten(history, body):
+    """Earlier questions with only the newest copy of the bag and bank lists, to save tokens."""
+    seen, out = STORED in body, []
+    for question, answer in reversed(history):
+        if STORED in question:
+            if seen:
+                question = question[:question.index(STORED)].rstrip()
+            seen = True
+        out.insert(0, (question, answer))
+    return out
+
+
 def linked_item(body):
     """Name and a short note for the first linked item in a question, if there is one."""
     m = re.search(r"^Linked item \(ID \d+\):\n(.+)((?:\n.+)*)", body, re.M)
@@ -264,6 +279,7 @@ def ask(body, history=(), model=DEFAULTS["model"], effort=DEFAULTS["effort"]):
     if not exe:
         raise RuntimeError("Claude Code isn't installed yet. Restart Ask Claude to set it up.")
     prompt = ""
+    history = lighten(history, body)
     if history:
         prompt = "Earlier in this conversation:\n" + "\n\n".join(
             "%s\nYou answered: %s" % (q, a) for q, a in history) + "\n\nNew message:\n"

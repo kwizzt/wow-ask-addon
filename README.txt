@@ -32,13 +32,15 @@ USING IT
    Popup:     Ctrl+Shift+Space shows or hides the answers. Questions typed
               there use your character's details from your last question in
               the game. Change the keys in the app's Settings.
-   Bank:      tick "Send bags and bank" to include what this character has
-              stored. Needs Baganator/Syndicator. Off until you tick it.
+   Bank:      tick "Send bags and banks" to include what you and your alts have
+              stored. Needs Baganator/Syndicator, and each alt logged in once
+              with it. Questions you type get the full lists. Asking about an
+              item only sends where you have that item. Off until you tick it.
    Macro:     /claude hover    (use it from a key while hovering)
 
 GOOD TO KNOW
    - Ctrl+C sends the question to Claude, along with your level, race, class,
-     zone, professions, gear and equipment sets. Your character's name isn't included.
+     zone, professions, gear and equipment sets. Character names aren't included.
    - For non-gear items it also sends the quests that use the item. If Questie
      has none, it sends the ID numbers of the quests you've completed.
    - The app asks GitHub every few hours if there is a newer version. It only

@@ -8,7 +8,7 @@ local HOVER_QUESTION = "What is this item for, and can I safely destroy or sell 
 local GEAR_QUESTION = "Is this an upgrade for any of my equipment sets? Give a separate verdict for each set, with what I'd gain and lose."
 local WORN_QUESTION = "Is this an upgrade over what I'm wearing? Say what I'd gain and lose."
 local MAX_LINKS = 5
-local MAX_STORED = 200 -- different items listed per bags or bank
+local MAX_STORED = 200 -- different items listed for each bag or bank list
 
 ---------------------------------------------------------------------------
 -- Text helpers
@@ -477,24 +477,28 @@ local function character()
 	return table.concat(parts, "\n")
 end
 
--- Bags and bank as Syndicator (Baganator's data addon) last saw them.
--- Only this character, and only through Syndicator's public functions.
-local function countItems(containers)
-	local counts, names, order = {}, {}, {}
+-- Bags and banks as Syndicator (Baganator's data addon) last saw them, for every
+-- character it has recorded and only through its public functions.
+local function eachItem(containers, fn)
 	for _, bag in pairs(type(containers) == "table" and containers or {}) do
 		for _, slot in pairs(type(bag) == "table" and (bag.slots or bag) or {}) do
 			local id = type(slot) == "table" and slot.itemID
-			if id then
-				if not counts[id] then
-					local name = usable(slot.itemLink) and plain(slot.itemLink):match("%[(.-)%]")
-					name = name or try(C_Item and C_Item.GetItemNameByID, id)
-					counts[id], names[id] = 0, usable(name) and plain(name) or ("item " .. id)
-					order[#order + 1] = id
-				end
-				counts[id] = counts[id] + (slot.itemCount or 1)
-			end
+			if id then fn(id, slot.itemCount or 1, slot.itemLink) end
 		end
 	end
+end
+
+local function countItems(containers)
+	local counts, names, order = {}, {}, {}
+	eachItem(containers, function(id, count, link)
+		if not counts[id] then
+			local name = usable(link) and plain(link):match("%[(.-)%]")
+			name = name or try(C_Item and C_Item.GetItemNameByID, id)
+			counts[id], names[id] = 0, usable(name) and plain(name) or ("item " .. id)
+			order[#order + 1] = id
+		end
+		counts[id] = counts[id] + count
+	end)
 	table.sort(order, function(a, b) return names[a] < names[b] end)
 	local out = {}
 	for i, id in ipairs(order) do
@@ -504,22 +508,73 @@ local function countItems(containers)
 		end
 		out[#out + 1] = names[id] .. (counts[id] > 1 and (" x" .. counts[id]) or "")
 	end
-	return table.concat(out, ", ")
+	return #out > 0 and table.concat(out, ", ") or "nothing recorded"
 end
 
-local function storage()
+-- {name = "my" or "my Mage alt's", bags = ..., bank = ...}, this character first.
+-- Alts go by class, so no character names are sent.
+local function characters()
 	local api = Syndicator and Syndicator.API
-	if not api then return "\nBags and bank: not available (Syndicator isn't loaded)." end
-	local key = try(api.GetCurrentCharacter)
-	local record = key and try(api.GetByCharacterFullName, key)
-	if type(record) ~= "table" then return "\nBags and bank: not available yet." end
-	local bags, bank = countItems(record.bags), countItems(record.bankTabs)
-	if bank == "" then bank = countItems(record.bank) end
-	return "\nIn bags: " .. (bags ~= "" and bags or "nothing recorded")
-		.. "\nIn bank (as of the last visit): " .. (bank ~= "" and bank or "nothing recorded")
+	if not api then return nil, "not available (Baganator or Syndicator isn't loaded)" end
+	local current = try(api.GetCurrentCharacter)
+	local mine = current and try(api.GetByCharacterFullName, current)
+	if type(mine) ~= "table" then return nil, "not available yet" end
+	local function add(list, record, name)
+		local tabs = type(record.bankTabs) == "table" and next(record.bankTabs) and record.bankTabs
+		list[#list + 1] = {name = name, bags = record.bags, bank = tabs or record.bank}
+	end
+	local list, here = {}, mine.details or {}
+	add(list, mine, "my")
+
+	local keys, used = try(api.GetAllCharacters) or {}, {}
+	table.sort(keys)
+	for _, key in ipairs(keys) do
+		local record = key ~= current and try(api.GetByCharacterFullName, key)
+		local info = type(record) == "table" and record.details
+		-- Characters you hid in Baganator stay out.
+		if type(info) == "table" and not (type(info.show) == "table" and info.show.inventory == false) then
+			local token = info.className or "?"
+			local name = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token] or token
+			used[token] = (used[token] or 0) + 1
+			if used[token] > 1 then name = name .. " " .. used[token] end
+			local far = info.realmNormalized ~= here.realmNormalized and " (another realm)"
+				or info.faction ~= here.faction and " (other faction)" or ""
+			add(list, record, "my " .. name .. " alt" .. far .. "'s")
+		end
+	end
+	return list
 end
 
-local function buildBody(question)
+-- One short line: where the item you asked about is.
+local function whereIs(id)
+	local list = characters()
+	if not list then return end
+	local out = {}
+	for _, who in ipairs(list) do
+		for _, place in ipairs({"bags", "bank"}) do
+			local count = 0
+			eachItem(who[place], function(item, n) if item == id then count = count + n end end)
+			if count > 0 then out[#out + 1] = count .. " in " .. who.name .. " " .. place end
+		end
+	end
+	local name = try(C_Item and C_Item.GetItemNameByID, id)
+	return "\nWhere I have " .. (usable(name) and plain(name) or "this item") .. ": " .. (#out > 0 and table.concat(out, ", ") or "nowhere in recorded bags or banks")
+end
+
+-- The app looks for the first line of this, to send only the newest copy to Claude.
+local function storage()
+	local out = {"\nWhat I have stored (banks as of each character's last visit):"}
+	local list, problem = characters()
+	for _, who in ipairs(list or {}) do
+		out[#out + 1] = "In " .. who.name .. " bags: " .. countItems(who.bags)
+		out[#out + 1] = "In " .. who.name .. " bank: " .. countItems(who.bank)
+	end
+	if problem then out[#out + 1] = "Bags and banks: " .. problem end
+	return table.concat(out, "\n")
+end
+
+-- Full lists go only with typed questions. Asking about an item needs just the line above.
+local function buildBody(question, typed)
 	local parts = {"Question: " .. trim(plain(question))}
 	local seen, count = {}, 0
 	for link in question:gmatch("|H.-|h.-|h") do
@@ -530,6 +585,8 @@ local function buildBody(question)
 			local target = link:match("|H(.-)|h")
 			if kind == "item" then
 				describeItem(target, parts)
+				local place = AskClaudeDB.storage and idOf(target) and whereIs(idOf(target))
+				if place then parts[#parts + 1] = place end
 			elseif kind == "quest" then
 				describeQuest(target, parts)
 			else
@@ -538,7 +595,7 @@ local function buildBody(question)
 		end
 	end
 	parts[#parts + 1] = character()
-	if AskClaudeDB.storage then parts[#parts + 1] = storage() end
+	if AskClaudeDB.storage and typed then parts[#parts + 1] = storage() end
 	return table.concat(parts, "\n")
 end
 
@@ -667,7 +724,7 @@ end
 local function ask(question, typed)
 	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
 	quickCheck = nil
-	payload = wrap(newID(), choiceLine() .. buildBody(question))
+	payload = wrap(newID(), choiceLine() .. buildBody(question, typed))
 	hovered, unanswered = nil, nil
 	if AskClaudeDB.screen and showCode(payload) then
 		unanswered = {question = question, payload = payload, verdict = quickCheck, time = GetTime()}
@@ -790,7 +847,7 @@ local function buildTyping()
 	end)
 	local label = newText(typing, "GameFontNormalSmall")
 	label:SetPoint("LEFT", check, "RIGHT", 2, 0)
-	label:SetText("Send bags and bank")
+	label:SetText("Send bags and banks (with alts)")
 
 	local button = CreateFrame("Button", nil, typing, "UIPanelButtonTemplate")
 	button:SetSize(90, 24)
