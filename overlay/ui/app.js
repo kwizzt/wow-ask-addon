@@ -26,6 +26,7 @@ function fit() {
   if (needed > windowHeight) setWindow(Math.ceil(needed / 80) * 80);      // grow ahead, in steps
   shrinkTimer = setTimeout(() => setWindow(needed), GROW + 60);           // then match exactly
   panel.style.height = height + 'px';
+  scroll.classList.toggle('long', height === room);  // only then is there something to scroll to
 }
 
 /* ---- showing and hiding ---- */
@@ -117,8 +118,8 @@ function question({ text: asked, item, fresh }) {
   place();
 }
 
-const VERDICT = /^\W*VERDICT\s*\|\s*(.+?)\s*\|\s*\W*(UPGRADE|SIDEGRADE|SKIP)\b\W*?\|\s*(.*)$/i;
-const MARKS = { UPGRADE: '\u2191 Upgrade', SIDEGRADE: '\u2194 Sidegrade', SKIP: '\u2715 Skip' };
+const VERDICT = /^\W*VERDICT\s*\|\s*(.+?)\s*\|\s*\W*(UPGRADE|SIDEGRADE|SKIP|KEEP)\b\W*?\|\s*(.*)$/i;
+const MARKS = { UPGRADE: '\u2191 Upgrade', SIDEGRADE: '\u2194 Sidegrade', SKIP: '\u2715 Skip', KEEP: '\u2713 In use' };
 
 function draw(t) {
   const lines = t.full.slice(0, t.shown).split('\n'), rest = [];

@@ -14,7 +14,8 @@ const SYSTEM: &str = "You answer questions from a player of World of Warcraft: F
     Search the web when the answer depends on Forever-specific facts, and say so when you are unsure. \
     Answer in plain text without markdown, tables, links or emoji, in under 130 words, with the answer first. \
     Exception: when the question asks whether an item is an upgrade and equipment sets are listed, start with one line \
-    per set, exactly like this: VERDICT | set name | UPGRADE or SIDEGRADE or SKIP | reason in under 25 words. \
+    per set heading, exactly like this: VERDICT | set name as written | UPGRADE or SIDEGRADE or SKIP | reason in under 18 words. \
+    If the set already uses this very item, write KEEP instead, with a reason in under 6 words. \
     After those lines, add at most one short sentence, only if it helps.";
 
 pub enum Progress {
