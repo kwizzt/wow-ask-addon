@@ -856,11 +856,14 @@ fn grant_all() -> bool {
 /// Does what the popup or the settings asked for, as far as it is about windows. The rest is for the app.
 fn grant(popup: bool, wish: Do) {
     match wish {
-        Do::Drag => unsafe {
-            let (mut mouse, mut r) = (POINT::default(), RECT::default());
-            let _ = GetCursorPos(&mut mouse);
+        Do::Drag(x, y) => unsafe {
+            let mut r = RECT::default();
             let _ = GetWindowRect(hwnd(popup_handle()), &mut r);
-            with(|ui| ui.drag = Some((mouse, POINT { x: r.left, y: r.top })));
+            with(|ui| {
+                let s = ui.popup_on.scale;
+                let mouse = POINT { x: r.left + (x * s).round() as i32, y: r.top + (y * s).round() as i32 };
+                ui.drag = Some((mouse, POINT { x: r.left, y: r.top }));
+            });
         },
         Do::Copy(words) => copy(&words),
         Do::Paste => {

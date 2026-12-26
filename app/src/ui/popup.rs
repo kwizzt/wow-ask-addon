@@ -791,7 +791,7 @@ impl Popup {
             _ => {
                 self.focus = None;
                 if y < Y + HEAD {
-                    self.out.push(Do::Drag);
+                    self.out.push(Do::Drag(x, y));
                 }
             }
         }
@@ -1453,7 +1453,7 @@ mod tests {
         t.answer("Too late."); // of a chat that is gone
         assert!(t.seen().is_empty());
         t.press(X + 60.0, Y + 20.0, 1); // on the title
-        assert_eq!(t.out(), [Do::Drag]);
+        assert_eq!(t.out(), [Do::Drag(X + 60.0, Y + 20.0)]);
         t.click(Id::Close);
         assert_eq!(t.out(), [Do::Closing]);
         t.show(false); // shown again before it has faded

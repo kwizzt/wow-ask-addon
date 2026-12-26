@@ -47,7 +47,8 @@ pub enum Do {
     Again,
     NewChat,
     Settings,
-    Drag,
+    /// The popup's top edge was taken, at this place in the popup.
+    Drag(f64, f64),
     Copy(String),
     Paste,
     Choose(&'static str, serde_json::Value),

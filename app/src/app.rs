@@ -393,7 +393,7 @@ fn act(wish: Do) {
         Do::TryPopup => post(Task::Summon),
         Do::CheckUpdate => { std::thread::spawn(|| post(Task::Checked(look_for_update().is_ok()))); }
         Do::InstallUpdate => install_update(),
-        Do::Drag | Do::Copy(_) | Do::Paste => {} // about windows only
+        Do::Drag(..) | Do::Copy(_) | Do::Paste => {} // about windows only
     }
 }
 
