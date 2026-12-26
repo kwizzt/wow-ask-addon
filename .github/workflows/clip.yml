@@ -1,0 +1,32 @@
+name: Clip
+on:
+  push:
+    branches: [clip]
+permissions:
+  contents: read
+jobs:
+  clip:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: |
+          git clone --depth 1 --branch main "https://github.com/$env:GITHUB_REPOSITORY" old
+          git clone --depth 1 --branch clip "https://github.com/$env:GITHUB_REPOSITORY" new
+          cd old/app; cargo build --release --bin ask-claude --target-dir ..\..\t; copy ..\..\t\release\ask-claude.exe ..\..\old.exe
+          cd ../../new/app; cargo build --release --bin ask-claude --target-dir ..\..\t; copy ..\..\t\release\ask-claude.exe ..\..\new.exe
+      - shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          function Try-Copying($name) {
+            $bad = 0; $watch = [Diagnostics.Stopwatch]::StartNew()
+            foreach ($i in 1..400) { try { Set-Clipboard -Value "text $i" -ErrorAction Stop } catch { $bad++ }; Start-Sleep -Milliseconds (Get-Random -Maximum 60) }
+            "RESULT $name : $bad of 400 copies failed, $([int]$watch.Elapsed.TotalSeconds) s"
+          }
+          foreach ($round in 1..2) {
+            Try-Copying 'no app'
+            foreach ($which in 'old', 'new') {
+              $p = Start-Process ".\$which.exe" '--hidden' -PassThru; Start-Sleep 6
+              Try-Copying "$which app"
+              Stop-Process $p -Force; Start-Sleep 2
+            }
+          }
