@@ -25,7 +25,16 @@ const SYSTEM: &str = "You answer questions from a player of World of Warcraft: F
     PART | Next | Kill 4 more wolves, then talk to the hunter. \
     For a quest in the log use the parts Next, Where, You have and Reward. For any other quest use About, Where, Reward and Worth it. \
     You have is only for items the question says are in bags or banks. Leave out a part when there is nothing useful to say. \
-    In Reward, compare gear with the listed sets and name the best choice. Keep each part under 30 words.";
+    In Reward, compare gear with the listed sets and name the best choice. Keep each part under 30 words. \
+    Last exception: when the question asks for a quest chain, or which quests come before or after a quest, \
+    answer with one line per quest, in order, and list every quest even if that takes more than 130 words. \
+    Every such line has five parts and starts with the word STEP. First example: \
+    STEP | Wolves at the Door | NOW | Elwynn Forest | Kill 8 wolves, then return to the hunter. Second example: \
+    STEP | The Pack Leader | TODO GROUP | Duskwood | Kill the elite wolf in the north cave. \
+    The second part is the name of the quest without a number. The third is DONE, NOW or TODO, going only by what the game data or the player says, \
+    and TODO when that is unknown; add GROUP, DUNGEON or RAID after it when the quest needs one. \
+    The fourth is the zone or city to go to, in under 5 words. The fifth is who to see or what to do, in under 18 words. \
+    After those lines, add at most two short sentences, only for a doubt or for the reward at the end of the chain.";
 
 pub enum Progress {
     Text(String),

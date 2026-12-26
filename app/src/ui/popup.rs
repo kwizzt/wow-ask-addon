@@ -1,11 +1,11 @@
 //! The popup over the game: what it shows, how it moves, and what you can do in it.
 //! It knows nothing about windows, so tests can drive it with a clock of their own.
 use super::anim::{Anim, IN, IN_OUT, LINEAR, OUT, SETTLE};
-use super::answer::{self, Kind, Row};
+use super::answer::{self, Kind, Row, State};
 use super::draw::{place, rect, rgb, Canvas, Color, Paint, Rect};
 use super::field::{word_at, Field, Wish};
 use super::text::{Fonts, Style, Text};
-use super::theme::{self, Room};
+use super::theme::{self, Room, Theme};
 use super::view::*;
 use super::{Do, Feel, Say};
 use std::rc::Rc;
@@ -25,6 +25,16 @@ const FADE: f64 = 180.0;
 const GROW: f64 = 280.0;
 const LINGER: f64 = 20000.0;
 const FRAME: f64 = 1000.0 / 60.0;
+const MARK: f64 = 24.0; // the round number of a quest in a chain
+
+fn tag_style(look: &Theme) -> Style {
+    Style { size: 11.5, bold: true, line: 18.0, ..look.small }
+}
+
+fn step_tags(step: &answer::Step, look: &Theme) -> impl Iterator<Item = (&'static str, Color)> {
+    let now = (step.state == State::Now).then_some(("You're here", look.up));
+    now.into_iter().chain(step.needs.map(|needs| (needs, look.bad)))
+}
 const NAME: &str = "Sagestone";
 const BESIDE: f64 = 18.0; // from a verdict's drawing to its words
 
@@ -62,6 +72,9 @@ enum What {
     Text(Rc<Text>, Color),
     Mark(Rc<Text>, Color, &'static str), // with a drawing in front
     Words(Rc<Text>, Color),
+    /// The number of a quest in a chain, and how far it is to the next one.
+    Number(Rc<Text>, State, Option<f64>),
+    Tag(Rc<Text>, Color),
 }
 
 struct Placed {
@@ -417,6 +430,45 @@ impl Popup {
             y += height + 10.0;
         }
         for (n, (row, _)) in t.rows.iter().enumerate() {
+            if let Some(step) = &row.step {
+                let (x, wide, top) = (52.0, width - 68.0, y);
+                let number = fonts.text(&step.number.to_string(), Style { bold: true, ..look.small }, None);
+                let mark = all.len();
+                all.push(Piece { x: 16.0, y, kind: What::Number(number, step.state, None), row: Some(n) });
+                // Tags stand at the right of the name.
+                let mut tags = Vec::new();
+                let mut end = width - 16.0;
+                for (words, color) in step_tags(step, look) {
+                    let tag = fonts.text(words, tag_style(look), None);
+                    end -= tag.width + 14.0;
+                    tags.push(Piece { x: end, y: y + 2.0, kind: What::Tag(tag, color), row: Some(n) });
+                    end -= 6.0;
+                }
+                let name = fonts.text(&row.name, look.strong, Some(end - x));
+                y += ((MARK - look.strong.line) / 2.0).max(0.0);
+                all.push(Piece { x, y, kind: text(name.clone(), if step.state == State::Done { look.soft } else { look.quest_ink }), row: Some(n) });
+                y += name.height;
+                all.extend(tags);
+                if !step.place.is_empty() {
+                    let place = fonts.text(&step.place, look.small, Some(wide));
+                    let at = y;
+                    y += place.height;
+                    all.push(Piece { x, y: at, kind: text(place, look.soft), row: Some(n) });
+                }
+                if !row.words.is_empty() {
+                    let words = fonts.text(&row.words, look.body, Some(wide));
+                    let at = y + 1.0;
+                    y = at + words.height;
+                    all.push(Piece { x, y: at, kind: text(words, if step.state == State::Done { look.soft } else { look.ink }), row: Some(n) });
+                }
+                y = y.max(top + MARK) + 14.0;
+                if t.rows.get(n + 1).is_some_and(|(next, _)| next.step.is_some()) {
+                    if let What::Number(_, _, next) = &mut all[mark].kind {
+                        *next = Some(y - top);
+                    }
+                }
+                continue;
+            }
             let side = if row.kind.is_some() { 100.0 } else { 84.0 };
             all.push(Piece { x: 0.0, y, kind: What::Line, row: Some(n) });
             let name = fonts.text(&row.name, look.strong, Some(side - 8.0));
@@ -500,12 +552,13 @@ impl Popup {
         (self.total() - self.view(now).h).max(0.0)
     }
 
-    /// A question from the game shows from its top. A follow-up keeps its end in view.
+    /// A question from the game shows from its top, and so does a quest chain. Another follow-up keeps its end in view.
     fn keep_place(&mut self, now: f64) {
         let most = self.most(now);
         if self.stick {
             let follow_up = self.first != self.turns.last().map(|t| t.number);
-            let to = if follow_up { most } else { self.first_top().map_or(0.0, |top| if top > 0.0 { top + 1.0 } else { 0.0 }) };
+            let chain = self.turns.last().is_some_and(|t| t.rows.iter().any(|(row, _)| row.step.is_some()));
+            let to = if follow_up && chain { self.placed.last().map_or(most, |p| p.top.round() + 1.0) } else if follow_up { most } else { self.first_top().map_or(0.0, |top| if top > 0.0 { top + 1.0 } else { 0.0 }) };
             self.scroll.jump(to.min(most));
         } else if self.scroll.target() > most {
             self.scroll.jump(most);
@@ -581,8 +634,8 @@ impl Popup {
         for (i, placed) in self.placed.iter().enumerate() {
             for (n, piece) in placed.pieces.iter().enumerate() {
                 let (text, id, role) = match &piece.kind {
-                    What::Line => continue,
-                    What::Bubble(text, _) | What::Text(text, _) | What::Mark(text, ..) => (text, Id::Said(i, n), Role::Words),
+                    What::Line | What::Number(..) => continue,
+                    What::Bubble(text, _) | What::Text(text, _) | What::Mark(text, ..) | What::Tag(text, _) => (text, Id::Said(i, n), Role::Words),
                     What::Words(text, _) => (text, Id::Words(i), Role::Told),
                 };
                 let wide = if role == Role::Told { self.content() - 32.0 } else { text.width };
@@ -638,6 +691,12 @@ impl Popup {
                 // The heading, its mark and the words, in that order.
                 let before = self.placed[turn].pieces[..piece].iter().filter(|q| q.row == Some(n)).count();
                 let row = &t.rows[n].0;
+                if let Some(step) = &row.step {
+                    let mut said = vec![format!("{}. {}{}", step.number, row.name, if step.state == State::Done { ", done" } else { "" })];
+                    said.extend(step_tags(step, self.fonts.theme).map(|(words, _)| words.to_string()));
+                    said.extend([&step.place, &row.words].into_iter().filter(|w| !w.is_empty()).cloned());
+                    return said.swap_remove(before - 1);
+                }
                 match (before, row.kind) {
                     (1, _) => row.name.clone(),
                     (2, Some(kind)) => kind.words().to_string(),
@@ -1191,6 +1250,30 @@ impl Popup {
                             fonts.draw(c, text, x + 13.0, y + 8.0, look.ink);
                         }
                         What::Text(text, color) => fonts.draw(c, text, x, y, *color),
+                        What::Number(number, state, next) => {
+                            let (r, mx, my) = (MARK / 2.0, x + MARK / 2.0, y + MARK / 2.0);
+                            if let Some(next) = next {
+                                c.fill(rect(mx - 1.0, y + MARK + 4.0, 2.0, next - MARK - 8.0), 1.0, if *state == State::Done { look.go.fade(0.5) } else { look.edge.fade(0.6) });
+                            }
+                            match state {
+                                State::Done => {
+                                    c.dot(mx, my, r, look.go.fade(0.22));
+                                    c.lines(&[(mx - 4.5, my + 0.5), (mx - 1.5, my + 3.5), (mx + 4.5, my - 3.5)], 1.8, look.up);
+                                }
+                                State::Now => match &look.main.fill {
+                                    Some(paint) => c.paint(rect(x, y, MARK, MARK), r, paint, None),
+                                    None => c.dot(mx, my, r, look.go),
+                                },
+                                State::Later => c.border(rect(x, y, MARK, MARK), r, 1.5, look.edge),
+                            }
+                            if *state != State::Done {
+                                centered(c, fonts, number, rect(x, y, MARK, MARK), if *state == State::Now { look.on_main } else { look.ink });
+                            }
+                        }
+                        What::Tag(text, color) => {
+                            c.fill(rect(x, y, text.width + 14.0, text.height), text.height / 2.0, color.fade(0.16));
+                            fonts.draw(c, text, x + 7.0, y, *color);
+                        }
                         What::Mark(text, color, drawing) => {
                             c.draw_line(drawing, place(x, y + text.height / 2.0 - 6.0, 1.0), 1.9, *color);
                             fonts.draw(c, text, x + BESIDE, y, *color);
@@ -1605,6 +1688,30 @@ mod tests {
         t.show(false); // shown again before it has faded
         t.wait(400.0);
         assert!(t.p.opacity(t.now) == 1.0 && t.out().is_empty());
+    }
+
+    #[test]
+    fn a_quest_chain_is_a_numbered_list() {
+        const CHAIN: &str = "STEP | The First and the Last | DONE | Stormwind | Turn it in to Mathias Shaw.\nSTEP | Honor the Dead | NOW GROUP | Stormwind | Talk to Shaw again.\nSTEP | Flint Shadowmore | TODO | | Go to Flint.\n\nFrom Classic sources.";
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("what's the whole chain?", None, false);
+        for end in 1..CHAIN.len() {
+            t.say(Say::Partial(CHAIN[..end].into()));
+            t.wait(FRAME);
+            assert!(!t.seen().contains("STEP") && !t.seen().contains('|'), "{}", t.seen());
+        }
+        t.answer(CHAIN);
+        t.wait(900.0);
+        assert_eq!(t.seen(), "what's the whole chain?\n1. The First and the Last, done\nStormwind\nTurn it in to Mathias Shaw.\n\
+            2. Honor the Dead\nYou're here\nGroup\nStormwind\nTalk to Shaw again.\n3. Flint Shadowmore\nGo to Flint.\nFrom Classic sources.");
+        let rails: Vec<bool> = t.p.placed[0].pieces.iter().filter_map(|p| if let What::Number(_, _, next) = &p.kind { Some(next.is_some()) } else { None }).collect();
+        assert_eq!(rails, [true, true, false]);
+        // A long one starts at its first quest.
+        t.ask("and the other one?", None, false);
+        t.answer(&CHAIN.replace("\n\n", "\n").replace("From Classic sources.", CHAIN).repeat(3));
+        t.wait(3000.0);
+        assert!(t.p.scroll.at(t.now) < t.p.most(t.now) && t.p.scroll.at(t.now) == t.p.placed[1].top.round() + 1.0);
     }
 
     #[test]

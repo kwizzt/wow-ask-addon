@@ -1,5 +1,10 @@
 # Changes
 
+## 0.14.0
+
+- Quest chains show as a numbered list: each quest's name, where to go and what to do, with the one you're on marked and tags for group, dungeon and raid quests.
+- A long quest chain starts at its first quest instead of scrolling to its end.
+
 ## 0.13.0
 
 - The app and the addon are now called Sagestone, with a new icon. Your settings, your key and your popup's place are kept.

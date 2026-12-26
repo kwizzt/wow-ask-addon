@@ -1,4 +1,4 @@
-//! Reads Claude's answer line by line, into verdicts, parts and plain words.
+//! Reads Claude's answer line by line, into verdicts, parts, quest chains and plain words.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -31,12 +31,44 @@ impl Kind {
     }
 }
 
-/// A line with a heading at its left: a set and its verdict, or one part of a quest answer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum State {
+    Done,
+    Now,
+    Later,
+}
+
+/// What a quest in a chain has besides its name and what to do.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Step {
+    pub number: usize,
+    pub state: State,
+    pub needs: Option<&'static str>, // more than one player
+    pub place: String,
+}
+
+/// A line with a heading at its left: a set and its verdict, or one part of a quest answer. Or one quest of a chain.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Row {
     pub name: String,
     pub kind: Option<Kind>,
+    pub step: Option<Step>,
     pub words: String,
+}
+
+const NEEDS: [(&str, &str); 3] = [("RAID", "Raid"), ("DUNGEON", "Dungeon"), ("GROUP", "Group")];
+
+/// "STEP | quest | NOW GROUP | place | what to do". The number is filled in later.
+fn step(parts: &[&str]) -> Option<Row> {
+    let (name, marks) = (parts.get(1)?, parts.get(2)?);
+    let marks: Vec<String> = marks.split([' ', ',', '/']).map(bare).collect();
+    let has = |word: &str| marks.iter().any(|m| m == word);
+    let state = if has("DONE") { State::Done } else if has("NOW") { State::Now } else { State::Later };
+    let needs = NEEDS.iter().find(|(word, _)| has(word)).map(|(_, shown)| *shown);
+    // Without a place, the last part is still what to do.
+    let (place, words) = if parts.len() > 4 { (parts[3], parts[4..].join(" | ")) } else { ("", parts[3..].join(" | ")) };
+    let place = if place.chars().any(char::is_alphanumeric) { place } else { "" };
+    Some(Row { name: name.to_string(), kind: None, step: Some(Step { number: 0, state, needs, place: place.into() }), words })
 }
 
 fn bare(part: &str) -> String {
@@ -44,11 +76,14 @@ fn bare(part: &str) -> String {
 }
 
 /// "VERDICT | set | KIND | reason", but also without the first word or with the middle two swapped.
-fn row(line: &str) -> Option<Row> {
+fn row(line: &str, whole: bool) -> Option<Row> {
     let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();
     let first = bare(parts[0]);
+    if first.starts_with("STEP") && parts.len() > 2 {
+        return if whole || parts.len() > 4 { step(&parts) } else { None };
+    }
     if first == "PART" && parts.len() > 2 {
-        return Some(Row { name: parts[1].into(), kind: None, words: parts[2..].join(" | ") });
+        return Some(Row { name: parts[1].into(), kind: None, step: None, words: parts[2..].join(" | ") });
     }
     if first == "VERDICT" {
         parts.remove(0);
@@ -62,20 +97,27 @@ fn row(line: &str) -> Option<Row> {
         (None, Some(kind)) => (parts[1], kind),
         _ => return None,
     };
-    Some(Row { name: name.into(), kind: Some(kind), words: parts[2..].join(" | ") })
+    Some(Row { name: name.into(), kind: Some(kind), step: None, words: parts[2..].join(" | ") })
 }
 
 /// A line like that which is still being written waits until it can be shown properly.
 fn unfinished(line: &str) -> bool {
     let start = line.trim_start_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).trim_end();
-    line.contains('|') || (!start.is_empty() && ["VERDICT", "PART"].into_iter().chain(KINDS.map(|k| k.0)).any(|word| word.starts_with(start)))
+    line.contains('|') || start.starts_with("STEP") || (!start.is_empty() && ["VERDICT", "PART", "STEP"].into_iter().chain(KINDS.map(|k| k.0)).any(|word| word.starts_with(start)))
 }
 
 pub fn read(text: &str, done: bool) -> (Vec<Row>, String) {
-    let (mut rows, mut rest) = (Vec::new(), Vec::new());
-    for line in text.split('\n') {
-        match row(line) {
-            Some(row) => rows.push(row),
+    let (mut rows, mut rest, mut steps) = (Vec::new(), Vec::new(), 0);
+    let mut lines = text.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        match row(line, done || lines.peek().is_some()) {
+            Some(mut row) => {
+                if let Some(step) = &mut row.step {
+                    steps += 1;
+                    step.number = steps;
+                }
+                rows.push(row);
+            }
             None if done || !unfinished(line) => rest.push(line),
             None => {}
         }
@@ -109,6 +151,22 @@ mod tests {
         assert_eq!(seen, [("FishFry Normal, Ret", Some(Kind::Keep), "Already in both sets."), ("Prot", Some(Kind::Skip), "Gain 8 Sta | lose shield."),
             ("Prot 2", Some(Kind::Sidegrade), "Fine."), ("Ret", Some(Kind::Upgrade), "Better."), ("Next", None, "Go there.")]);
         assert_eq!(rest, "Keep it.\nOdd | line");
+    }
+
+    #[test]
+    fn reads_a_quest_chain() {
+        let (rows, rest) = read("STEP | First | DONE | Stormwind | Talk to Shaw.\nSTEP 2 | Second | **NOW**, GROUP | - | Look for clues.\nSTEP | Third | TODO RAID | Kill him.\nSTEP | Fourth | TODO\n\nFrom Classic.", true);
+        let seen: Vec<_> = rows.iter().map(|r| { let s = r.step.as_ref().unwrap(); (s.number, r.name.as_str(), s.state, s.needs, s.place.as_str(), r.words.as_str()) }).collect();
+        assert_eq!(seen, [(1, "First", State::Done, None, "Stormwind", "Talk to Shaw."), (2, "Second", State::Now, Some("Group"), "", "Look for clues."),
+            (3, "Third", State::Later, Some("Raid"), "", "Kill him."), (4, "Fourth", State::Later, None, "", "")]);
+        assert_eq!(rest, "From Classic.");
+        // While it is written, nothing moves from one place to another.
+        let whole = "STEP | First | DONE | Stormwind | Talk.\nSTEP 2 | Second | TODO | Westfall | Go.\nThat is all.";
+        for end in 0..whole.len() {
+            let (rows, rest) = read(&whole[..end], false);
+            assert!(!rest.contains('|') && !rest.contains("STE"), "{rest}");
+            assert!(rows.iter().all(|r| ["Stormwind", "Westfall"].contains(&r.step.as_ref().unwrap().place.as_str())));
+        }
     }
 
     #[test]
