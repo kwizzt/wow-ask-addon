@@ -291,7 +291,9 @@ for theme in ("Gilded", "Parchment", "Arcane", "Forge", "Midnight"):
     type_in("and %s" % theme.lower())
     press(0x0D)
     wait("a question typed in " + theme, lambda: len(asked()) == count + 1, 8)
-    wait("its answer", lambda: "Western Plaguelands." in names_in(OVERLAY), 8)
+    time.sleep(0.5)
+    wait("its answer", lambda: not any(w in names_in(OVERLAY) for w in ("Thinking", "Answering")), 8)
+    assert names_in(OVERLAY).count("It is better.") == 2, names_in(OVERLAY)  # the stand-in says that again
     time.sleep(0.6)
     hit(OVERLAY, "New chat")
 b = box()

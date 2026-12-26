@@ -503,3 +503,22 @@ impl Text {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_theme_brings_its_letters() {
+        let mut fonts = Fonts::new(1.0).unwrap();
+        for theme in &THEMES {
+            fonts.dress(theme);
+            for (family, name) in [(&fonts.reading, theme.family), (&fonts.fancy, theme.fancy)] {
+                assert!(name.is_empty() || family.name == wide(name), "{theme:?} lacks {name}");
+            }
+            // Figures all have one width, so numbers line up. Letters the theme lacks come from Windows.
+            let mut width = |words: &str| fonts.text(words, theme.body, None).width;
+            assert!(theme.family.is_empty() || (width("111") - width("888")).abs() < 0.01, "{theme:?}");
+            assert!(width("\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}") > 20.0 && width("\u{E9}\u{DF}") > 8.0);
+        }
+    }
+}
