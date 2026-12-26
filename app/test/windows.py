@@ -30,8 +30,8 @@ if sys.argv[1] == "auth":
     sys.exit()
 sys.stdin.reconfigure(encoding="utf-8")
 body = sys.stdin.read()
-open(%r, "a", encoding="utf-8").write(body + "\\n=====\\n")
 open(%r, "a").write(sys.argv[sys.argv.index("--model") + 1] + "\\n")
+open(%r, "a", encoding="utf-8").write(body + "\\n=====\\n")
 say = lambda **v: print(json.dumps(v), flush=True)
 last = body.rsplit("New message", 1)[-1]
 time.sleep(1.2 if "level?" in last else 6 if "slow" in last else 0)
@@ -41,7 +41,7 @@ for i in range(0, len(answer), 12):
     say(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": answer[i:i + 12]}})
     time.sleep(0.05)
 say(type="result", is_error=False, result=answer)
-''' % (log, os.path.join(work, "models.txt")))
+''' % (os.path.join(work, "models.txt"), log))
 with open(os.path.join(work, "claude.cmd"), "w") as f:
     f.write('@"%s" "%s" %%*\n' % (sys.executable, os.path.join(work, "claude.py")))
 
