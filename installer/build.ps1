@@ -5,7 +5,7 @@ $version = ([regex]'(?m)^version = "([0-9.]+)"').Match((Get-Content app\Cargo.to
 Push-Location app
 cargo test --release
 if ($LASTEXITCODE -ne 0) { throw 'The tests failed.' }
-cargo build --release --bin ask-claude --features tauri/custom-protocol
+cargo build --release --bin ask-claude
 if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 Pop-Location
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"

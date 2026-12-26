@@ -1,0 +1,82 @@
+//! The app's own interface: painted by the app itself, without a web engine.
+pub mod anim;
+pub mod answer;
+pub mod draw;
+pub mod field;
+pub mod host;
+pub mod popup;
+pub mod reader;
+pub mod settings;
+pub mod text;
+pub mod view;
+
+use crate::{setup, update};
+use popup::Item;
+
+/// How this computer likes things to move.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Feel {
+    pub still: bool, // animations are turned off in Windows
+    pub blink: f64,  // how long the caret shows, 0 for always
+}
+
+/// What the app tells its windows.
+#[derive(Clone, Debug)]
+pub enum Say {
+    Room(f64),
+    Show { summoned: bool, empty: bool },
+    Hide,
+    Question { text: String, item: Option<Item>, fresh: bool, again: bool, model: String, effort: String },
+    Searching,
+    Partial(String),
+    Answer { text: String, failed: bool },
+    Newer(Option<String>),
+    Notice(String),
+    Status(Box<Status>),
+    /// The question that was typed is on its way.
+    Sent,
+}
+
+/// What the windows ask of the app.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Do {
+    Engage,
+    Closing,
+    Faded,
+    Typed(String),
+    Again,
+    NewChat,
+    Settings,
+    /// The popup's top edge was taken, at this place in the popup.
+    Drag(f64, f64),
+    Copy(String),
+    Paste,
+    Choose(&'static str, serde_json::Value),
+    Claude(&'static str), // what to do about Claude Code: "install", "sign in" or "test"
+    ChooseWow,
+    TryPopup,
+    CheckUpdate,
+    InstallUpdate,
+}
+
+/// The settings and everything around them, as the windows show it.
+#[derive(Clone, Default, Debug)]
+pub struct Status {
+    pub version: String,
+    pub model: String,
+    pub effort: String,
+    pub keys: (u32, u32),
+    pub moved: bool,
+    pub paused: bool,
+    pub startup: bool,
+    pub addon: setup::Addon,
+    pub update: Option<update::Update>,
+    pub shortcut_taken: bool,
+    pub updating: bool,
+}
+
+/// For tests.
+#[cfg(test)]
+pub fn pretend_update(version: &str, notes: &str) -> update::Update {
+    update::Update::pretend(version, notes)
+}

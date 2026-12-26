@@ -35,4 +35,4 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 
 ## Build it
 
-`app` is the Windows app (Rust, with [Tauri](https://tauri.app)), `addon` is the WoW addon, and `installer` builds and tests the setup. Run `installer/build.ps1` on Windows with Rust and Inno Setup.
+`app` is the Windows app (Rust, which paints its own windows), `addon` is the WoW addon, and `installer` builds and tests the setup. Run `installer/build.ps1` on Windows with Rust and Inno Setup.

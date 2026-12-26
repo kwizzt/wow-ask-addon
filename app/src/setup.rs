@@ -1,6 +1,6 @@
 //! Putting the addon into WoW, installing Claude Code, and tidying up after the older app.
 use crate::{claude, store, win};
-use serde::Serialize;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -41,7 +41,7 @@ fn find_wow() -> Option<PathBuf> {
     places.iter().filter(|p| p.is_dir()).find_map(|p| forever_folder(p))
 }
 
-#[derive(Serialize, Clone, Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Addon {
     pub installed: bool,
     pub folder: String,
@@ -107,6 +107,9 @@ pub fn remove() {
 /// Removes the older Python app from our own folder. Its files can be in use for a moment, so it tries for a while.
 pub fn tidy(folder: PathBuf) {
     std::thread::spawn(move || {
+        if let Some(beside) = folder.parent().filter(|_| cfg!(windows)) {
+            let _ = std::fs::remove_dir_all(beside.join("io.github.kwizzt.askclaude")); // what the web engine kept, up to 0.11
+        }
         for _ in 0..30 {
             let left = ["python", "lib", "setup", "__pycache__", "ask_claude.py", "icon.ico"].iter().map(|n| folder.join(n)).filter(|path| {
                 let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };

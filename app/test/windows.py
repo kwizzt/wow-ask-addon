@@ -30,17 +30,18 @@ if sys.argv[1] == "auth":
     sys.exit()
 sys.stdin.reconfigure(encoding="utf-8")
 body = sys.stdin.read()
-open(%r, "a", encoding="utf-8").write(body + "\\n=====\\n")
 open(%r, "a").write(sys.argv[sys.argv.index("--model") + 1] + "\\n")
+open(%r, "a", encoding="utf-8").write(body + "\\n=====\\n")
 say = lambda **v: print(json.dumps(v), flush=True)
-time.sleep(1.2 if "level?" in body.rsplit("New message", 1)[-1] else 0)
-answer = "VERDICT | Ret | UPGRADE | It is better.\\nVERDICT | Prot | SKIP | No shield." if "Linked item" in body else "Western Plaguelands."
+last = body.rsplit("New message", 1)[-1]
+time.sleep(1.2 if "level?" in last else 6 if "slow" in last else 0)
+answer = "This is one of many words in a long answer. " * 60 if "long" in last else "VERDICT | Ret | UPGRADE | It is better.\\nVERDICT | Prot | SKIP | No shield." if "Linked item" in body else "Western Plaguelands."
 say(type="stream_event", event={"type": "message_start"})
 for i in range(0, len(answer), 12):
     say(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": answer[i:i + 12]}})
     time.sleep(0.05)
 say(type="result", is_error=False, result=answer)
-''' % (log, os.path.join(work, "models.txt")))
+''' % (os.path.join(work, "models.txt"), log))
 with open(os.path.join(work, "claude.cmd"), "w") as f:
     f.write('@"%s" "%s" %%*\n' % (sys.executable, os.path.join(work, "claude.py")))
 
@@ -118,6 +119,7 @@ def click(x, y):
     u.mouse_event(2, 0, 0, 0, 0), u.mouse_event(4, 0, 0, 0, 0)
 
 
+u.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 0)  # this machine has animations off, people have them on
 env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"], LOCALAPPDATA=work)
 copy("nothing yet")
 app = subprocess.Popen([sys.argv[1], "--hidden"], env=env)
@@ -200,7 +202,9 @@ print("ok    the app's model is used, not an older addon's")
 wait("it hides by itself", lambda: not shown(), 30)
 print("ok    hides by itself")
 
-names = "Get-Process | Where-Object { $_.ProcessName -eq 'ask-claude' -or ($_.ProcessName -eq 'msedgewebview2') }"
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "by_hand.py"), encoding="utf-8").read())
+
+names = "Get-Process | Where-Object { $_.ProcessName -eq 'ask-claude' }"
 out = subprocess.run(["powershell", "-NoProfile", "-Command", "$a = %s; $c = ($a | Measure-Object CPU -Sum).Sum; "
                       "Start-Sleep 10; $a = %s; 'memory {0:n0} MB ({2:n0} in use while hidden), idle CPU {1:n2}%% of one core' -f "
                       "(($a | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB), "

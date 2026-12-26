@@ -23,7 +23,6 @@ jobs:
           test -n "$V"
           grep -qx "## Version: $V" addon/AskClaude/AskClaude.toc
           grep -qx "## $V" CHANGELOG.md
-          grep -q "\"version\": \"$V\"" app/tauri.conf.json
           echo "V=$V" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:

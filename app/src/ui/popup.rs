@@ -1,0 +1,1617 @@
+//! The popup over the game: what it shows, how it moves, and what you can do in it.
+//! It knows nothing about windows, so tests can drive it with a clock of their own.
+use super::anim::{Anim, IN, IN_OUT, LINEAR, OUT, SETTLE};
+use super::answer::{self, Kind, Row};
+use super::draw::{rect, rgb, Canvas, Color, Rect};
+use super::field::{word_at, Field, Wish};
+use super::text::{style, Fonts, Style, Text, BODY, CHOSEN, SMALL, STRONG};
+use super::view::*;
+use super::{Do, Feel, Say};
+use std::rc::Rc;
+
+pub const WIDTH: f64 = 460.0; // the panel is 412 wide, the rest is its shadow
+const LEFT: f64 = 24.0;
+const TOP: f64 = 16.0;
+const BELOW: f64 = 28.0;
+const PANEL: f64 = 412.0;
+const X: f64 = LEFT + 1.0; // inside the panel's edge
+const Y: f64 = TOP + 1.0;
+const INNER: f64 = PANEL - 2.0;
+const HEAD: f64 = 46.0;
+const FIXED: f64 = 110.0; // the panel without the chat: edges, header, field and bar
+const MENU: Rect = rect(X + 11.0, Y + 48.0, 388.0, 212.6);
+const TRACK: f64 = 8.0;
+const FADE: f64 = 180.0;
+const GROW: f64 = 280.0;
+const LINGER: f64 = 20000.0;
+const FRAME: f64 = 1000.0 / 60.0;
+
+#[derive(Clone, Debug, Default)]
+pub struct Item {
+    pub name: String,
+    pub note: String,
+    pub quest: bool,
+}
+
+struct Turn {
+    number: usize,
+    item: Option<Item>,
+    asked: Option<String>,
+    full: Vec<char>,
+    shown: usize,
+    done: bool,
+    failed: bool,
+    rows: Vec<(Row, f64)>, // and when each appeared
+    rest: String,
+    born: f64,
+}
+
+/// One piece of text or a line in the chat, placed from the top of its turn.
+struct Piece {
+    x: f64,
+    y: f64,
+    kind: What,
+    row: Option<usize>,
+}
+
+enum What {
+    Line,
+    Bubble(Rc<Text>, f64),
+    Text(Rc<Text>, Color),
+    Words(Rc<Text>, Color),
+}
+
+struct Placed {
+    top: f64,
+    height: f64,
+    pieces: Vec<Piece>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Place {
+    turn: usize,
+    at: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Press {
+    Nothing,
+    On(Id),
+    Words,
+    Field,
+    Thumb(f64), // where in the thumb it was taken
+}
+
+pub struct Popup {
+    pub fonts: Fonts,
+    pub out: Vec<Do>,
+    pub nodes: Vec<Node>,
+    feel: Feel,
+    room: f64,
+    open: bool,
+    used: bool,
+    busy: bool,
+    over: bool,
+    focused: bool,
+    long: bool,
+    slide: Anim,
+    fade: Anim,
+    height: Anim,
+    scroll: Anim,
+    stick: bool,
+    turns: Vec<Turn>,
+    placed: Vec<Placed>,
+    count: usize,
+    writing: bool, // the last turn is still being answered
+    first: Option<usize>, // the turn the visible part starts with
+    title: String,
+    notice: Option<f64>,
+    newer: bool,
+    empty: bool,
+    model: String,
+    effort: String,
+    answered_with: Option<(String, String)>,
+    menu: Anim,
+    faded_at: Option<f64>,
+    counting: Option<f64>,
+    dimmed: Anim,
+    flow: f64,
+    pub field: Field,
+    focus: Option<Id>,
+    pressed_by_key: bool, // the space that pressed a button isn't typed as well
+    ringed: bool, // the focus came from the keyboard, so it is shown
+    glow: Glow,
+    hint: Option<f64>, // when the words for the button under the mouse appear
+    press: Press,
+    chosen: Option<(Place, Place)>,
+    caret: Rect,
+    menu_nodes: Vec<Node>,
+    ground: ([u64; 6], Vec<u32>), // the empty panel as last painted, and what it was painted for
+}
+
+impl Popup {
+    pub fn new(fonts: Fonts, feel: Feel) -> Popup {
+        let mut popup = Popup {
+            fonts, out: Vec::new(), nodes: Vec::new(), feel, room: 560.0, open: false, used: false, busy: false, over: false, focused: false,
+            long: false, slide: Anim::still(24.0), fade: Anim::still(0.0), height: Anim::still(112.0), scroll: Anim::still(0.0), stick: true,
+            turns: Vec::new(), placed: Vec::new(), count: 0, writing: false, first: None, title: "Ask Claude".into(), notice: None, newer: false,
+            empty: true, model: "sonnet".into(), effort: "medium".into(), answered_with: None, menu: Anim::still(0.0), faded_at: None,
+            counting: None, dimmed: Anim::still(1.0), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(), hint: None,
+            press: Press::Nothing, chosen: None, caret: Rect::default(), menu_nodes: Vec::new(), ground: Default::default(),
+        };
+        popup.lay_out(0.0);
+        popup
+    }
+
+    pub fn feel(&mut self, feel: Feel) {
+        self.feel = feel;
+    }
+
+    /// For another screen: everything is laid out anew at its scale.
+    pub fn rescale(&mut self, scale: f64, now: f64) {
+        self.fonts.forget(scale);
+        self.fit(now);
+        self.lay_out(now);
+    }
+
+    /// Gives memory back while the popup is hidden.
+    pub fn rest(&mut self) {
+        self.fonts.forget(self.fonts.scale);
+        self.ground = Default::default();
+        self.place_turns();
+    }
+
+    fn time(&self, time: f64) -> f64 {
+        if self.feel.still { 0.0 } else { time }
+    }
+
+    // ---- what the app says ----
+
+    pub fn say(&mut self, now: f64, say: &Say) {
+        match say {
+            Say::Room(room) => self.room = *room,
+            Say::Show { summoned, empty } => self.show(now, *summoned, *empty),
+            Say::Hide => self.hide(now),
+            Say::Question { text, item, fresh, again, model, effort } => {
+                if !model.is_empty() {
+                    self.answered_with = Some((model.clone(), effort.clone()));
+                }
+                self.question(now, text, item.clone(), *fresh, *again);
+            }
+            Say::Searching => {
+                if self.writing {
+                    if let Some(turn) = self.turns.last_mut() {
+                        turn.full.clear();
+                    }
+                    self.title = "Searching".into();
+                }
+            }
+            Say::Partial(words) => self.write(now, words, false, false),
+            Say::Answer { text, failed } => self.write(now, text, true, *failed),
+            Say::Newer(newer) => self.newer = newer.is_some(),
+            Say::Notice(words) => {
+                self.title = words.clone();
+                self.notice = Some(now + 5000.0);
+            }
+            Say::Status(s) => (self.model, self.effort) = (s.model.clone(), s.effort.clone()),
+            Say::Sent => self.field.clear(),
+        }
+        self.lay_out(now);
+    }
+
+    fn show(&mut self, now: f64, summoned: bool, empty: bool) {
+        self.faded_at = None;
+        if !self.open {
+            self.open = true;
+            self.used = false;
+            self.fit(now);
+            let (fade, slide) = (self.time(200.0), self.time(260.0));
+            self.fade.go(1.0, now, fade, OUT);
+            self.slide.go(0.0, now, slide, SETTLE);
+        }
+        self.empty = empty;
+        if summoned {
+            self.using();
+            self.focus_on(Id::Text, false, now);
+        } else {
+            self.linger(now);
+        }
+    }
+
+    pub fn hide(&mut self, now: f64) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.over = false;
+        self.counting = None;
+        self.open_menu(false, now);
+        let (fade, slide) = (self.time(160.0), self.time(160.0));
+        self.fade.go(0.0, now, fade, OUT);
+        self.slide.go(24.0, now, slide, IN);
+        self.focus = None;
+        self.press = Press::Nothing;
+        self.glow.point(None, now, self.feel.still);
+        self.out.push(Do::Closing);
+        self.faded_at = Some(now + self.time(FADE));
+    }
+
+    fn using(&mut self) {
+        self.used = true;
+        self.counting = None;
+    }
+
+    /// An answer nobody touches goes away by itself.
+    fn linger(&mut self, now: f64) {
+        self.counting = (self.open && !self.used && !self.busy && !self.over).then_some(now);
+    }
+
+    fn set_busy(&mut self, on: bool, now: f64) {
+        self.busy = on;
+        self.title = if on { "Thinking" } else { "Ask Claude" }.into();
+        self.notice = None;
+        let time = self.time(120.0);
+        self.dimmed.go(if on { 0.5 } else { 1.0 }, now, time, OUT);
+    }
+
+    // ---- the chat ----
+
+    fn question(&mut self, now: f64, asked: &str, item: Option<Item>, fresh: bool, again: bool) {
+        if self.writing {
+            // The next one can start before the last has finished flowing.
+            if let Some(turn) = self.turns.last_mut() {
+                turn.shown = turn.full.len();
+            }
+            self.read(now);
+        }
+        if again {
+            if let Some(old) = self.turns.pop() {
+                self.first = self.first.filter(|first| *first != old.number);
+            }
+        }
+        let bubble = match &item {
+            Some(item) if answer::usual(asked, item.quest) => None,
+            Some(_) => Some(answer::without_link(asked).to_string()),
+            None => Some(asked.to_string()),
+        };
+        self.count += 1;
+        self.turns.push(Turn {
+            number: self.count, item, asked: bubble, full: Vec::new(), shown: 0, done: false, failed: false, rows: Vec::new(),
+            rest: String::new(), born: now,
+        });
+        if self.turns.len() > 30 {
+            self.turns.remove(0);
+        }
+        if fresh || self.first.is_none_or(|first| !self.turns.iter().any(|t| t.number == first)) {
+            self.first = Some(self.count);
+        }
+        self.chosen = None;
+        self.writing = true;
+        self.stick = true;
+        self.set_busy(true, now);
+        self.counting = None;
+        self.fit(now);
+    }
+
+    fn write(&mut self, now: f64, words: &str, done: bool, failed: bool) {
+        if !self.writing {
+            return;
+        }
+        let Some(turn) = self.turns.last_mut() else { return };
+        let full: Vec<char> = words.chars().collect();
+        if turn.full.len() < turn.shown || full.len() < turn.shown || full[..turn.shown] != turn.full[..turn.shown] {
+            turn.shown = 0; // it started over
+        }
+        (turn.full, turn.done, turn.failed) = (full, done, failed);
+        if !done {
+            self.title = "Answering".into();
+            self.notice = None;
+        }
+        self.flow = self.flow.max(now - FRAME);
+    }
+
+    /// Works out what to show from the part of the answer that has flowed out so far.
+    fn read(&mut self, now: f64) {
+        let Some(turn) = self.turns.last_mut() else { return };
+        let words: String = turn.full[..turn.shown.min(turn.full.len())].iter().collect();
+        let whole = turn.done && turn.shown >= turn.full.len();
+        let (rows, rest) = answer::read(&words, whole);
+        if whole {
+            turn.rows.truncate(rows.len());
+        }
+        for (i, row) in rows.into_iter().enumerate() {
+            match turn.rows.get_mut(i) {
+                Some(old) => old.0 = row,
+                None => turn.rows.push((row, now)),
+            }
+        }
+        turn.rest = rest;
+    }
+
+    /// Text arrives in bursts: this lets it out at an even pace.
+    fn flowing(&mut self, now: f64) {
+        while self.writing && now - self.flow >= FRAME * 0.98 {
+            self.flow = if now - self.flow > 6.0 * FRAME { now } else { self.flow + FRAME };
+            let still = self.feel.still || !self.open;
+            let Some(turn) = self.turns.last_mut() else { return };
+            let left = turn.full.len().saturating_sub(turn.shown);
+            if left > 0 {
+                turn.shown += if still { left } else { left.div_ceil(14).max(2).min(left) };
+            }
+            let finished = turn.done && turn.shown >= turn.full.len();
+            if left == 0 && !finished {
+                return;
+            }
+            self.read(now);
+            if finished {
+                self.writing = false;
+                self.set_busy(false, now);
+                self.empty = false;
+            }
+            self.fit(now);
+            if finished {
+                self.linger(now);
+            }
+        }
+    }
+
+    // ---- sizes and places ----
+
+    fn content(&self) -> f64 {
+        INNER - if self.long { TRACK } else { 0.0 }
+    }
+
+    fn place_turn(&mut self, i: usize) -> (Vec<Piece>, f64) {
+        let (width, fonts, t) = (self.content(), &mut self.fonts, &self.turns[i]);
+        let (mut all, mut y) = (Vec::new(), 0.0);
+        let text = |text, color| What::Text(text, color);
+        if i > 0 {
+            all.push(Piece { x: 0.0, y, kind: What::Line, row: None });
+            y += 11.0;
+        }
+        if let Some(item) = &t.item {
+            let name = fonts.text(&item.name, style(17.0, true), Some(width - 32.0));
+            let at = y;
+            y += name.height;
+            all.push(Piece { x: 16.0, y: at, kind: text(name, if item.quest { rgb(0xFFD36B) } else { rgb(0x7DB8FF) }), row: None });
+            if !item.note.is_empty() {
+                let note = fonts.text(&item.note, Style { line: BODY.line, ..SMALL }, Some(width - 32.0));
+                let at = y;
+                y += note.height;
+                all.push(Piece { x: 16.0, y: at, kind: text(note, SOFT), row: None });
+            }
+            y += 10.0;
+        }
+        if let Some(asked) = &t.asked {
+            let words = fonts.text(asked, BODY, Some(264.0));
+            let wide = if words.height > BODY.line * 1.5 { 290.0 } else { words.width + 26.0 };
+            let height = words.height + 16.0;
+            all.push(Piece { x: width - 16.0 - wide, y, kind: What::Bubble(words, wide), row: None });
+            y += height + 10.0;
+        }
+        for (n, (row, _)) in t.rows.iter().enumerate() {
+            let side = if row.kind.is_some() { 100.0 } else { 84.0 };
+            all.push(Piece { x: 0.0, y, kind: What::Line, row: Some(n) });
+            let name = fonts.text(&row.name, STRONG, Some(side - 8.0));
+            let mut left = name.height;
+            all.push(Piece { x: 16.0, y: y + 11.0, kind: text(name, INK), row: Some(n) });
+            if let Some(kind) = row.kind {
+                let mark = fonts.text(kind.words(), Style { bold: true, ..SMALL }, Some(side - 8.0));
+                let color = match kind {
+                    Kind::Upgrade | Kind::Keep => rgb(0x6FD3BF),
+                    Kind::Skip => BAD,
+                    Kind::Sidegrade => SOFT,
+                };
+                let at = y + 11.0 + left;
+                left += mark.height;
+                all.push(Piece { x: 16.0, y: at, kind: text(mark, color), row: Some(n) });
+            }
+            let words = fonts.text(&row.words, BODY, Some(width - 32.0 - side));
+            let tall = left.max(if row.words.is_empty() { 0.0 } else { words.height });
+            all.push(Piece { x: 16.0 + side, y: y + 11.0, kind: text(words, INK), row: Some(n) });
+            y += tall + 21.0;
+        }
+        if !t.rest.is_empty() {
+            if t.rows.is_empty() {
+                y += 2.0;
+            } else {
+                all.push(Piece { x: 0.0, y, kind: What::Line, row: None });
+                y += 10.0;
+            }
+            let words = fonts.text(&t.rest, BODY, Some(width - 32.0));
+            let at = y;
+            y += words.height + 8.0;
+            all.push(Piece { x: 16.0, y: at, kind: What::Words(words, if t.failed { BAD } else { INK }), row: None });
+        }
+        (all, y + 4.0)
+    }
+
+    fn place_turns(&mut self) {
+        let mut top = 0.0;
+        self.placed = (0..self.turns.len()).map(|i| {
+            let (pieces, height) = self.place_turn(i);
+            top += height;
+            Placed { top: top - height, height, pieces }
+        }).collect();
+    }
+
+    fn total(&self) -> f64 {
+        self.placed.last().map_or(0.0, |p| p.top + p.height)
+    }
+
+    fn first_top(&self) -> Option<f64> {
+        let at = self.turns.iter().position(|t| Some(t.number) == self.first)?;
+        self.placed.get(at).map(|p| p.top.round())
+    }
+
+    fn menu_open(&self) -> bool {
+        self.menu.target() == 1.0
+    }
+
+    /// The panel's height follows what is in it, up to the room there is.
+    fn fit(&mut self, now: f64) {
+        self.place_turns();
+        let above = self.first_top().unwrap_or(0.0); // older questions stay out of sight: scroll up for them
+        let least = if self.menu_open() { 273.0 } else { 0.0 };
+        let height = (FIXED + self.total().round() - above).ceil().max(least).min(self.room);
+        let long = height == self.room;
+        if long != self.long {
+            self.long = long;
+            self.place_turns();
+        }
+        let time = self.time(GROW);
+        self.height.go(height, now, time, SETTLE);
+    }
+
+    fn view(&self, now: f64) -> Rect {
+        rect(X, Y + HEAD, INNER, (self.height.at(now) - FIXED).max(0.0))
+    }
+
+    fn most(&self, now: f64) -> f64 {
+        (self.total() - self.view(now).h).max(0.0)
+    }
+
+    /// A question from the game shows from its top. A follow-up keeps its end in view.
+    fn keep_place(&mut self, now: f64) {
+        let most = self.most(now);
+        if self.stick {
+            let follow_up = self.first != self.turns.last().map(|t| t.number);
+            let to = if follow_up { most } else { self.first_top().map_or(0.0, |top| if top > 0.0 { top + 1.0 } else { 0.0 }) };
+            self.scroll.jump(to.min(most));
+        } else if self.scroll.target() > most {
+            self.scroll.jump(most);
+        }
+    }
+
+    fn thumb(&self, now: f64) -> Option<Rect> {
+        let (view, total) = (self.view(now), self.total());
+        if !self.long || total <= view.h + 0.5 {
+            return None;
+        }
+        let tall = (view.h * view.h / total).max(24.0);
+        let at = self.scroll.at(now) / self.most(now).max(1.0) * (view.h - tall);
+        Some(rect(view.right() - TRACK, view.y + at, TRACK, tall))
+    }
+
+    fn panel(&self, now: f64) -> Rect {
+        rect(LEFT, TOP, PANEL, self.height.at(now))
+    }
+
+    fn field_box(&self, now: f64) -> Rect {
+        rect(X + 12.0, self.panel(now).bottom() - 53.0, 316.0, 38.0)
+    }
+
+    pub fn size(&self, now: f64) -> (f64, f64) {
+        (WIDTH, self.height.at(now).ceil() + TOP + BELOW)
+    }
+
+    /// How opaque the whole popup is.
+    pub fn opacity(&self, now: f64) -> f64 {
+        self.fade.at(now)
+    }
+
+    /// Where the caret is, for the window that typing helpers such as Chinese input open.
+    pub fn caret(&self) -> Option<Rect> {
+        (self.focused && self.focus == Some(Id::Text)).then_some(self.caret)
+    }
+
+    pub fn focus(&self) -> Option<Id> {
+        self.focus.filter(|_| self.focused)
+    }
+
+    #[cfg(test)]
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Everything that can be pointed at or read, where it is now.
+    fn lay_out(&mut self, now: f64) {
+        self.keep_place(now);
+        let mut nodes = Vec::new();
+        let middle = Y + HEAD / 2.0;
+        // From the right.
+        let close = rect(X + INNER - 40.0, middle - 16.0, 34.0, 32.0);
+        let wide = if self.newer { 32.0 } else { self.fonts.text("New chat", BODY, None).width + 16.0 };
+        let new = rect(close.x - wide, middle - 16.0, wide, 32.0);
+        let newer = rect(new.x - 32.0, middle - 16.0, 32.0, 32.0);
+        let end = if self.newer { newer.x } else { new.x };
+        nodes.push(Node::new(Id::Title, Role::Told, rect(X + 33.0, middle - 10.0, (end - X - 33.0).max(0.0), 20.0), self.title.clone()));
+        if self.notice.is_none() {
+            let words = self.pick_words();
+            let wide = self.fonts.text(&words, SMALL, None).width + 33.0;
+            nodes.push(Node::new(Id::Pick, Role::Button, rect(X + INNER / 2.0 - wide / 2.0, middle - 14.0, wide, 28.0), words).on(self.menu_open()));
+        }
+        if self.newer {
+            nodes.push(Node::new(Id::Newer, Role::Button, newer, "Update"));
+        }
+        nodes.push(Node::new(Id::New, Role::Button, new, "New chat"));
+        nodes.push(Node::new(Id::Close, Role::Button, close, "Close"));
+
+        let (view, scroll) = (self.view(now), self.scroll.at(now));
+        for (i, placed) in self.placed.iter().enumerate() {
+            for (n, piece) in placed.pieces.iter().enumerate() {
+                let (text, id, role) = match &piece.kind {
+                    What::Line => continue,
+                    What::Bubble(text, _) | What::Text(text, _) => (text, Id::Said(i, n), Role::Words),
+                    What::Words(text, _) => (text, Id::Words(i), Role::Told),
+                };
+                let wide = if role == Role::Told { self.content() - 32.0 } else { text.width };
+                let area = rect(view.x + piece.x, view.y + placed.top + piece.y - scroll, wide, text.height).meet(view);
+                if area.h > 0.0 {
+                    nodes.push(Node::new(id, role, area, self.words_of(i, n)));
+                }
+            }
+        }
+        if self.long && self.thumb(now).is_some() {
+            nodes.push(Node::new(Id::Bar, Role::Track, rect(view.right() - TRACK, view.y, TRACK, view.h), ""));
+        }
+        let field = self.field_box(now);
+        nodes.push(Node { value: Some(self.field.words()), ..Node::new(Id::Text, Role::Field, field, "Your question") });
+        nodes.push(Node::new(Id::Send, Role::Button, rect(field.right() + 8.0, field.y, 62.0, 38.0), "Send").off(self.busy));
+        self.menu_nodes = self.lay_out_menu();
+        if self.menu_open() {
+            nodes.extend(self.menu_nodes.iter().cloned());
+        }
+        self.nodes = nodes;
+        if self.focus.is_some_and(|id| !self.nodes.iter().any(|n| n.id == id)) {
+            self.focus = None;
+        }
+    }
+
+    fn lay_out_menu(&mut self) -> Vec<Node> {
+        let (x, y, wide) = (MENU.x + 14.0, MENU.y + 13.0, MENU.w - 28.0);
+        let row = |y: f64| rect(x + 3.0, y + 3.0, wide - 6.0, 32.0);
+        let mut nodes = Vec::new();
+        for (i, b) in share(row(y + 26.3), MODELS.len(), 3.0).enumerate() {
+            nodes.push(Node::new(Id::Model(i), Role::Choice, b, nice(MODELS[i])).on(MODELS[i] == self.model));
+        }
+        for (i, b) in share(row(y + 102.6), EFFORTS.len(), 3.0).enumerate() {
+            nodes.push(Node::new(Id::Effort(i), Role::Choice, b, nice(EFFORTS[i])).on(EFFORTS[i] == self.effort));
+        }
+        let (note, changed) = self.note();
+        nodes.push(Node::new(Id::Note, Role::Words, rect(x, y + 152.6, wide, 34.0), note));
+        if changed && !self.busy {
+            let button = self.fonts.text("Ask again", STRONG, None).width + 26.0;
+            nodes.push(Node::new(Id::Again, Role::Button, rect(x + wide - button, y + 152.6, button, 34.0), "Ask again"));
+        }
+        nodes
+    }
+
+    fn words_of(&self, turn: usize, piece: usize) -> String {
+        let t = &self.turns[turn];
+        let p = &self.placed[turn].pieces[piece];
+        match (&p.kind, p.row) {
+            (What::Words(..), _) => t.rest.clone(),
+            (What::Bubble(..), _) => t.asked.clone().unwrap_or_default(),
+            (_, Some(n)) => {
+                // The heading, its mark and the words, in that order.
+                let before = self.placed[turn].pieces[..piece].iter().filter(|q| q.row == Some(n)).count();
+                let row = &t.rows[n].0;
+                match (before, row.kind) {
+                    (1, _) => row.name.clone(),
+                    (2, Some(kind)) => kind.words().to_string(),
+                    _ => row.words.clone(),
+                }
+            }
+            _ => t.item.as_ref().map(|item| if piece == usize::from(turn > 0) { item.name.clone() } else { item.note.clone() }).unwrap_or_default(),
+        }
+    }
+
+    fn pick_words(&self) -> String {
+        format!("{}, {}", nice(&self.model), self.effort)
+    }
+
+    fn note(&self) -> (String, bool) {
+        let Some((model, effort)) = &self.answered_with else { return ("Used for your next question".into(), false) };
+        if (model, effort) != (&self.model, &self.effort) {
+            return ("Used from your next question on".into(), true);
+        }
+        (format!("This {} {}, {effort}", if self.busy { "question uses" } else { "answer used" }, nice(model)), false)
+    }
+
+    // ---- what you do ----
+
+    fn open_menu(&mut self, on: bool, now: f64) {
+        if on == self.menu_open() {
+            return;
+        }
+        let time = self.time(180.0);
+        self.menu.go(if on { 1.0 } else { 0.0 }, now, time, LINEAR);
+        if self.open {
+            self.fit(now);
+        }
+    }
+
+    pub fn focus_on(&mut self, id: Id, ringed: bool, now: f64) {
+        self.focus = Some(id);
+        self.ringed = ringed;
+        self.field.since = now;
+    }
+
+    fn hit(&self, x: f64, y: f64) -> Option<&Node> {
+        let over_menu = self.menu_open() && MENU.has(x, y);
+        let in_menu = |id: Id| matches!(id, Id::Model(_) | Id::Effort(_) | Id::Again | Id::Note);
+        self.nodes.iter().rev().find(|n| n.area.has(x, y) && in_menu(n.id) == over_menu && n.role != Role::Words && n.id != Id::Title)
+    }
+
+    /// What the mouse is over, if it can be pressed.
+    fn target(&self, x: f64, y: f64) -> Option<Id> {
+        self.hit(x, y).filter(|n| n.pressable()).map(|n| n.id)
+    }
+
+    pub fn over_text(&self, x: f64, y: f64) -> bool {
+        matches!(self.press, Press::Words | Press::Field) || self.hit(x, y).is_some_and(|n| matches!(n.id, Id::Words(_) | Id::Text))
+    }
+
+    fn words_at(&self, x: f64, y: f64, now: f64) -> Option<Place> {
+        let y = y - self.view(now).y + self.scroll.at(now);
+        let mut nearest: Option<(f64, Place)> = None;
+        for (i, placed) in self.placed.iter().enumerate() {
+            for piece in &placed.pieces {
+                let What::Words(text, _) = &piece.kind else { continue };
+                let top = placed.top + piece.y;
+                let off = (top - y).max(y - top - text.height).max(0.0);
+                if nearest.is_none_or(|(best, _)| off < best) {
+                    let at = if y < top { 0 } else if y > top + text.height { text.length } else { text.at(x - X - piece.x, y - top) };
+                    nearest = Some((off, Place { turn: i, at }));
+                }
+            }
+        }
+        nearest.map(|(_, place)| place)
+    }
+
+    fn chosen_in(&self, turn: usize, length: usize) -> (usize, usize) {
+        let Some((a, b)) = self.chosen else { return (0, 0) };
+        let (a, b) = if (b.turn, b.at) < (a.turn, a.at) { (b, a) } else { (a, b) };
+        if turn < a.turn || turn > b.turn {
+            return (0, 0);
+        }
+        (if turn == a.turn { a.at } else { 0 }, if turn == b.turn { b.at } else { length })
+    }
+
+    fn chosen_words(&self) -> String {
+        let parts = self.turns.iter().enumerate().map(|(i, t)| {
+            let units: Vec<u16> = t.rest.encode_utf16().collect();
+            let (from, to) = self.chosen_in(i, units.len());
+            String::from_utf16_lossy(&units[from.min(units.len())..to.min(units.len())])
+        });
+        parts.filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
+    }
+
+    pub fn input(&mut self, now: f64, input: Input) {
+        match input {
+            Input::Focus(on) => {
+                self.focused = on;
+                self.field.since = now;
+                if !on {
+                    self.press = Press::Nothing;
+                }
+            }
+            Input::Down { x, y, times, shift } => self.down(now, x, y, times, shift),
+            Input::Move { x, y } => self.moved(now, x, y),
+            Input::Up { x, y } => {
+                let press = std::mem::replace(&mut self.press, Press::Nothing);
+                if let Press::On(id) = press {
+                    if self.target(x, y) == Some(id) {
+                        self.activate(id, now);
+                    }
+                }
+                self.moved(now, x, y);
+            }
+            Input::Cancel => self.press = Press::Nothing,
+            Input::Leave => {
+                self.glow.point(None, now, self.feel.still);
+                self.hint = None;
+                if self.over && self.press == Press::Nothing {
+                    self.over = false;
+                    self.linger(now);
+                }
+            }
+            Input::Wheel { notches } => {
+                self.stick = false;
+                let to = (self.scroll.target() - notches * 100.0).clamp(0.0, self.most(now));
+                let time = self.time(150.0);
+                self.scroll.go(to, now, time, OUT);
+            }
+            Input::Key(key, held) => self.key(now, key, held),
+            Input::Typed(words) => {
+                if self.focus.is_none() && !words.trim().is_empty() {
+                    self.focus_on(Id::Text, false, now); // typing goes to the only place it can
+                }
+                if self.focus == Some(Id::Text) && !std::mem::take(&mut self.pressed_by_key) {
+                    self.field.insert(&words, true);
+                    self.field.since = now;
+                }
+            }
+            Input::Pasted(words) => {
+                if self.focus == Some(Id::Text) {
+                    self.field.insert(&words, false);
+                    self.field.since = now;
+                }
+            }
+            Input::Raw(..) => {}
+        }
+        self.lay_out(now);
+    }
+
+    fn down(&mut self, now: f64, x: f64, y: f64, times: u32, shift: bool) {
+        if !self.open || !self.panel(now).has(x, y) {
+            return;
+        }
+        let id = self.hit(x, y).map(|n| n.id);
+        if !matches!(id, Some(Id::Close | Id::Newer)) {
+            if !self.used || !self.focused {
+                self.out.push(Do::Engage);
+            }
+            self.using();
+            if id != Some(Id::Pick) && !(self.menu_open() && MENU.has(x, y)) {
+                self.open_menu(false, now);
+            }
+        }
+        if !matches!(id, Some(Id::Words(_))) {
+            self.chosen = None;
+        }
+        match id {
+            Some(Id::Words(turn)) => {
+                self.focus = None;
+                let Some(at) = self.words_at(x, y, now) else { return };
+                self.press = Press::Words;
+                self.chosen = Some(match (times, self.chosen) {
+                    (1, Some((from, _))) if shift => (from, at),
+                    (1, _) => (at, at),
+                    (2, _) => {
+                        let units: Vec<u16> = self.turns[turn].rest.encode_utf16().collect();
+                        let (from, to) = word_at(&units, at.at);
+                        (Place { turn, at: from }, Place { turn, at: to })
+                    }
+                    _ => (Place { turn, at: 0 }, Place { turn, at: self.turns[turn].rest.encode_utf16().count() }),
+                });
+            }
+            Some(Id::Text) => {
+                self.focus_on(Id::Text, false, now);
+                let from = self.field_box(now).x + 13.0;
+                self.field.press(&mut self.fonts, x - from, times, shift);
+                self.press = Press::Field;
+            }
+            Some(Id::Bar) => {
+                self.stick = false;
+                if let Some(thumb) = self.thumb(now) {
+                    let within = thumb.has(x, y);
+                    self.press = Press::Thumb(if within { y - thumb.y } else { thumb.h / 2.0 });
+                    if !within {
+                        self.moved(now, x, y);
+                    }
+                }
+            }
+            Some(id) if self.target(x, y) == Some(id) => {
+                self.focus_on(id, false, now);
+                self.press = Press::On(id);
+            }
+            _ => {
+                self.focus = None;
+                if y < Y + HEAD {
+                    self.out.push(Do::Drag(x, y));
+                }
+            }
+        }
+    }
+
+    fn moved(&mut self, now: f64, x: f64, y: f64) {
+        let inside = self.open && self.panel(now).has(x, y);
+        if inside && !self.over {
+            self.over = true;
+            self.counting = None;
+        } else if !inside && self.over && self.press == Press::Nothing {
+            self.over = false;
+            self.linger(now);
+        }
+        let hot = if inside { self.target(x, y) } else { None };
+        if hot != self.glow.hot() {
+            self.hint = hot.filter(|id| self.hint_words(*id).is_some()).map(|_| now + 500.0);
+        }
+        self.glow.point(hot, now, self.feel.still);
+        match self.press {
+            Press::Words => {
+                if let (Some((from, _)), Some(to)) = (self.chosen, self.words_at(x, y, now)) {
+                    self.chosen = Some((from, to));
+                    // Dragging past the edge brings more into view.
+                    let view = self.view(now);
+                    let past = (y - view.bottom()).max(0.0) - (view.y - y).max(0.0);
+                    if past != 0.0 && self.long {
+                        self.stick = false;
+                        self.scroll.jump((self.scroll.at(now) + past.clamp(-12.0, 12.0)).clamp(0.0, self.most(now)));
+                    }
+                }
+            }
+            Press::Field => {
+                let from = self.field_box(now).x + 13.0;
+                self.field.drag(&mut self.fonts, x - from);
+                self.field.since = now;
+            }
+            Press::Thumb(taken) => {
+                if let Some(thumb) = self.thumb(now) {
+                    let view = self.view(now);
+                    let share = (y - taken - view.y) / (view.h - thumb.h).max(1.0);
+                    self.scroll.jump(share.clamp(0.0, 1.0) * self.most(now));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn submit(&mut self) {
+        let words = self.field.words().trim().to_string();
+        if !words.is_empty() && !self.busy {
+            self.out.push(Do::Typed(words));
+        }
+    }
+
+    pub fn activate(&mut self, id: Id, now: f64) {
+        match id {
+            Id::Close => self.hide(now),
+            Id::Newer => {
+                self.out.push(Do::Settings);
+                self.hide(now);
+            }
+            Id::Pick => {
+                self.using();
+                let on = !self.menu_open();
+                self.open_menu(on, now);
+            }
+            Id::New => {
+                self.out.push(Do::NewChat);
+                self.turns.clear();
+                self.writing = false;
+                self.first = None;
+                self.chosen = None;
+                self.answered_with = None;
+                self.open_menu(false, now);
+                self.set_busy(false, now);
+                self.empty = true;
+                self.using();
+                self.stick = true;
+                self.fit(now);
+                self.focus_on(Id::Text, false, now);
+            }
+            Id::Send => {
+                self.using();
+                self.open_menu(false, now);
+                self.submit();
+            }
+            Id::Text => self.focus_on(Id::Text, false, now),
+            Id::Model(i) => {
+                self.model = MODELS[i].into();
+                self.out.push(Do::Choose("model", MODELS[i].into()));
+            }
+            Id::Effort(i) => {
+                self.effort = EFFORTS[i].into();
+                self.out.push(Do::Choose("effort", EFFORTS[i].into()));
+            }
+            Id::Again => {
+                self.open_menu(false, now);
+                self.out.push(Do::Again);
+            }
+            _ => {}
+        }
+        self.lay_out(now);
+    }
+
+    fn key(&mut self, now: f64, key: Key, held: Held) {
+        self.pressed_by_key = false;
+        match (key, self.focus) {
+            (Key::Escape, _) => if self.menu_open() { self.open_menu(false, now) } else { self.hide(now) },
+            (Key::Tab, from) => {
+                if let Some(next) = tab_from(&self.nodes, from, held.shift) {
+                    self.focus_on(next, true, now);
+                }
+            }
+            (Key::Enter, Some(Id::Text)) => {
+                self.using();
+                self.open_menu(false, now);
+                self.submit();
+            }
+            (Key::Left | Key::Right, Some(id @ (Id::Model(i) | Id::Effort(i)))) => {
+                let to = if key == Key::Right { i + 1 } else { i.wrapping_sub(1) };
+                let next = if matches!(id, Id::Model(_)) { Id::Model(to) } else { Id::Effort(to) };
+                if self.nodes.iter().any(|n| n.id == next) {
+                    self.activate(next, now);
+                    self.focus_on(next, true, now);
+                }
+            }
+            (Key::Letter('C'), _) if !self.chosen_words().is_empty() => self.out.push(Do::Copy(self.chosen_words())),
+            (_, Some(Id::Text)) => {
+                self.field.since = now;
+                match self.field.key(&mut self.fonts, key, held) {
+                    Wish::Copy(words) => self.out.push(Do::Copy(words)),
+                    Wish::Paste => self.out.push(Do::Paste),
+                    Wish::Nothing => {}
+                }
+            }
+            (Key::Enter | Key::Space, Some(id)) if self.nodes.iter().any(|n| n.id == id && n.pressable()) => {
+                self.activate(id, now);
+                self.pressed_by_key = key == Key::Space;
+            }
+            (Key::Letter('A'), None) if self.turns.iter().any(|t| !t.rest.is_empty()) => {
+                let last = self.turns.len() - 1;
+                self.chosen = Some((Place { turn: 0, at: 0 }, Place { turn: last, at: self.turns[last].rest.encode_utf16().count() }));
+            }
+            (Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End, _) => {
+                self.stick = false;
+                let (page, most) = (self.view(now).h * 0.875, self.most(now));
+                let to = self.scroll.target() + match key { Key::Up => -40.0, Key::Down => 40.0, Key::PageUp => -page, Key::PageDown => page, Key::Home => -1e9, _ => 1e9 };
+                let time = self.time(150.0);
+                self.scroll.go(to.clamp(0.0, most), now, time, OUT);
+            }
+            _ => {}
+        }
+    }
+
+    /// What a button without words is for.
+    fn hint_words(&self, id: Id) -> Option<&'static str> {
+        match id {
+            Id::Newer => Some("A new version is ready"),
+            Id::New if self.newer => Some("New chat"),
+            _ => None,
+        }
+    }
+
+    fn paint_hint(&mut self, c: &mut Canvas, now: f64) {
+        let Some(id) = self.glow.hot().filter(|_| self.hint.is_some_and(|at| now >= at) && self.press == Press::Nothing) else { return };
+        let (Some(words), Some((b, _))) = (self.hint_words(id), self.node(id)) else { return };
+        let text = self.fonts.text(words, SMALL, None);
+        let wide = text.width + 18.0;
+        let area = rect((b.x + b.w / 2.0 - wide / 2.0).min(X + INNER - 6.0 - wide), b.bottom() + 4.0, wide, 27.0);
+        c.fill(area, 7.0, rgb(0x3A3643));
+        c.border(area, 7.0, 1.0, EDGE);
+        self.fonts.draw(c, &text, area.x + 9.0, area.y + (27.0 - text.height) / 2.0, INK);
+    }
+
+    // ---- time ----
+
+    /// Moves everything on to this moment, and says when that is needed again.
+    pub fn tick(&mut self, now: f64) -> Next {
+        if self.faded_at.is_some_and(|at| now >= at) {
+            self.faded_at = None;
+            self.out.push(Do::Faded);
+        }
+        if self.counting.is_some_and(|since| now >= since + LINGER) {
+            self.hide(now);
+        }
+        if self.notice.is_some_and(|until| now >= until) {
+            self.title = if self.busy { "Thinking" } else { "Ask Claude" }.into();
+            self.notice = None;
+        }
+        self.flowing(now);
+        let moving = [&self.slide, &self.fade, &self.height, &self.scroll, &self.menu, &self.dimmed].iter().any(|a| a.moving(now))
+            || self.glow.moving(now) || self.turns.iter().any(|t| now < t.born + 240.0 || t.rows.iter().any(|(_, born)| now < born + 280.0));
+        let rising = !self.feel.still && self.turns.last().is_some_and(|t| now < t.born + 260.0 || t.rows.last().is_some_and(|(_, born)| now < born + 300.0));
+        let waiting = self.turns.last().is_some_and(|t| self.writing && (t.shown < t.full.len() || t.done));
+        let mut next = Next::Never;
+        if self.open || self.faded_at.is_some() {
+            if (moving && !self.feel.still) || rising || waiting {
+                next = Next::Frame;
+            } else if self.busy && !self.feel.still {
+                next = Next::At(now + 33.0); // only the dot breathes
+            }
+            if self.counting.is_some() {
+                next = next.sooner(Next::At(now + if self.feel.still { 200.0 } else { 40.0 }));
+            }
+            if self.focused && self.focus == Some(Id::Text) && self.feel.blink > 0.0 {
+                let gone = (now - self.field.since).max(0.0);
+                next = next.sooner(Next::At(self.field.since + ((gone / self.feel.blink).floor() + 1.0) * self.feel.blink));
+            }
+        } else if waiting {
+            next = Next::Frame;
+        }
+        if let Some(at) = self.hint.filter(|at| *at > now) {
+            next = next.sooner(Next::At(at));
+        }
+        for at in [self.faded_at, self.notice, self.counting.map(|since| since + LINGER)].into_iter().flatten() {
+            next = next.sooner(Next::At(at));
+        }
+        self.lay_out(now);
+        self.fonts.sweep();
+        next
+    }
+
+    pub fn paint(&mut self, c: &mut Canvas, now: f64) {
+        c.dx = self.slide.at(now);
+        let panel = self.panel(now);
+        // The panel itself takes the most work and rarely changes, so it is kept.
+        let key = [c.width as u64, c.height as u64, c.scale.to_bits(), c.dx.to_bits(), panel.h.to_bits(), c.pixels[0] as u64];
+        if self.ground.0 == key && self.ground.1.len() == c.pixels.len() {
+            c.pixels.copy_from_slice(&self.ground.1);
+        } else {
+            c.shadow(panel, 16.0, 8.0, 22.0, rgb(0).fade(0.45));
+            c.fill(panel, 16.0, rgb(0x18161C).fade(0.96));
+            c.border(panel, 16.0, 1.0, rgb(0x4A4652));
+            // Kept once it is the same twice, not while it grows or slides.
+            self.ground.1.clear();
+            if self.ground.0 == key {
+                self.ground.1.extend_from_slice(c.pixels);
+            }
+            self.ground.0 = key;
+        }
+        self.paint_chat(c, now);
+        self.paint_head(c, now);
+        self.paint_field(c, now);
+        if let Some(since) = self.counting {
+            let left = 1.0 - ((now - since) / LINGER).clamp(0.0, 1.0);
+            c.clipped_round(panel.grow(-1.0), 15.0, |c| c.fill(rect(X, panel.bottom() - 3.0, INNER * left, 2.0), 0.0, GO));
+        }
+        self.paint_menu(c, now);
+        self.paint_hint(c, now);
+        if self.ringed && self.focused {
+            let shown = self.focus.and_then(|id| self.nodes.iter().find(|n| n.id == id && n.role != Role::Field));
+            if let Some(n) = shown {
+                let inner = panel.grow(-1.0);
+                c.clipped(inner, |c| ring(c, n.area, 9.0, 1.0));
+            }
+        }
+        c.dx = 0.0;
+    }
+
+    fn node(&self, id: Id) -> Option<(Rect, String)> {
+        self.nodes.iter().find(|n| n.id == id).map(|n| (n.area, n.name.clone()))
+    }
+
+    fn paint_head(&mut self, c: &mut Canvas, now: f64) {
+        let middle = Y + HEAD / 2.0;
+        let (mut size, mut strength) = (4.0, 1.0);
+        if self.busy && !self.feel.still {
+            let part = (now / 1000.0).rem_euclid(1.0) * 2.0;
+            let k = IN_OUT.at(if part < 1.0 { part } else { 2.0 - part });
+            size = 4.0 * (1.0 - 0.3 * k);
+            strength = 1.0 - 0.65 * k;
+        }
+        c.dot(X + 20.0, middle, size, GO.fade(strength));
+        if let Some((b, words)) = self.node(Id::Title) {
+            let text = self.fonts.short(&words, STRONG, b.w);
+            self.fonts.draw(c, &text, b.x, middle - text.height / 2.0, INK);
+        }
+        if let Some((b, words)) = self.node(Id::Pick) {
+            let turned = SETTLE.at(self.menu.at(now));
+            let lit = self.glow.at(Id::Pick, now).max(self.menu.at(now).min(1.0));
+            let color = SOFT.mix(INK, lit);
+            c.fill(b, 9.0, OVER.fade(lit));
+            let text = self.fonts.text(&words, SMALL, None);
+            self.fonts.draw(c, &text, b.x + 8.0, b.y + (b.h - text.height) / 2.0, color);
+            let (cx, cy, angle) = (b.right() - 13.0, b.y + b.h / 2.0, turned * std::f64::consts::PI);
+            let turn = |x: f64, y: f64| (cx + x * angle.cos() - y * angle.sin(), cy + x * angle.sin() + y * angle.cos());
+            c.lines(&[turn(-4.0, -2.0), turn(0.0, 2.0), turn(4.0, -2.0)], 1.6, color);
+        }
+        if let Some((b, _)) = self.node(Id::Newer) {
+            let lit = self.glow.at(Id::Newer, now);
+            c.fill(b, 9.0, rgb(0x24433D).mix(rgb(0x2F574F), lit));
+            let (x, y) = (b.x + 10.0, b.y + 9.0);
+            c.strokes(&[&[(x + 6.0, y + 1.0), (x + 6.0, y + 9.0)], &[(x + 2.5, y + 6.0), (x + 6.0, y + 9.5), (x + 9.5, y + 6.0)],
+                        &[(x + 1.0, y + 13.0), (x + 11.0, y + 13.0)]], 1.8, rgb(0x8FD9CA).mix(rgb(0xD5F3EC), lit));
+        }
+        if let Some((b, _)) = self.node(Id::New) {
+            let lit = self.glow.at(Id::New, now);
+            c.fill(b, 9.0, OVER.fade(lit));
+            let look = if self.newer { Style { size: 21.0, bold: false, line: 21.0 } } else { BODY };
+            let text = self.fonts.text(if self.newer { "+" } else { "New chat" }, look, None);
+            centered(c, &mut self.fonts, &text, b, SOFT.mix(INK, lit));
+        }
+        if let Some((b, _)) = self.node(Id::Close) {
+            let lit = self.glow.at(Id::Close, now);
+            c.fill(b, 9.0, OVER.fade(lit));
+            let (x, y) = (b.x + 11.0, b.y + 10.0);
+            c.strokes(&[&[(x + 1.5, y + 1.5), (x + 10.5, y + 10.5)], &[(x + 10.5, y + 1.5), (x + 1.5, y + 10.5)]], 1.6, SOFT.mix(INK, lit));
+        }
+    }
+
+    fn paint_chat(&mut self, c: &mut Canvas, now: f64) {
+        let (view, scroll, wide) = (self.view(now), self.scroll.at(now), self.content());
+        let still = self.feel.still;
+        let rise = |born: f64, time: f64| if still { 1.0 } else { SETTLE.at(((now - born) / time).clamp(0.0, 1.0)) };
+        let chosen: Vec<(usize, usize)> = (0..self.turns.len()).map(|i| self.chosen_in(i, usize::MAX)).collect();
+        let (fonts, turns, placed) = (&mut self.fonts, &self.turns, &self.placed);
+        c.clipped(view, |c| {
+            for (i, (t, p)) in turns.iter().zip(placed).enumerate() {
+                let top = view.y + p.top - scroll;
+                if top > view.bottom() || top + p.height < view.y {
+                    continue;
+                }
+                let whole = rise(t.born, 240.0);
+                for piece in &p.pieces {
+                    let part = piece.row.map_or(1.0, |n| rise(t.rows[n].1, 280.0));
+                    let (before_alpha, before_y) = (c.alpha, c.dy);
+                    c.alpha *= whole * part;
+                    c.dy += 6.0 * (2.0 - whole - part);
+                    let (x, y) = (view.x + piece.x, top + piece.y);
+                    match &piece.kind {
+                        What::Line => c.fill(rect(x, y, wide, 1.0), 0.0, LINE),
+                        What::Bubble(text, w) => {
+                            c.fill(rect(x, y, *w, text.height + 16.0), 13.0, rgb(0x3A3643));
+                            fonts.draw(c, text, x + 13.0, y + 8.0, INK);
+                        }
+                        What::Text(text, color) => fonts.draw(c, text, x, y, *color),
+                        What::Words(text, color) => {
+                            for b in text.boxes(chosen[i].0, chosen[i].1.min(text.length)) {
+                                c.fill(rect(x + b.x, y + b.y, b.w, b.h), 0.0, CHOSEN);
+                            }
+                            fonts.draw(c, text, x, y, *color);
+                        }
+                    }
+                    (c.alpha, c.dy) = (before_alpha, before_y);
+                }
+            }
+        });
+        if let Some(thumb) = self.thumb(now) {
+            c.fill(thumb.grow(-2.0), 2.0, EDGE);
+        }
+    }
+
+    fn paint_field(&mut self, c: &mut Canvas, now: f64) {
+        let b = self.field_box(now);
+        let focused = self.focused && self.focus == Some(Id::Text);
+        c.fill(b, 10.0, rgb(0x27252B));
+        c.border(b, 10.0, 1.0, EDGE);
+        let hint = if self.empty { "Ask a question" } else { "Ask a follow-up" };
+        let inner = rect(b.x + 13.0, b.y + 1.0, b.w - 26.0, b.h - 2.0);
+        self.caret = self.field.paint(c, &mut self.fonts, inner, hint, rgb(0xA6A1AF), focused, now, self.feel.blink);
+        if focused {
+            ring(c, b, 10.0, 1.0);
+        }
+        let (alpha, send) = (c.alpha, rect(b.right() + 8.0, b.y, 62.0, 38.0));
+        c.alpha *= self.dimmed.at(now);
+        c.fill(send, 10.0, GO.mix(GO_OVER, self.glow.at(Id::Send, now)));
+        let text = self.fonts.text("Send", STRONG, None);
+        centered(c, &mut self.fonts, &text, send, ON_GO);
+        c.alpha = alpha;
+    }
+
+    fn paint_menu(&mut self, c: &mut Canvas, now: f64) {
+        let at = self.menu.at(now);
+        if at <= 0.0 {
+            return;
+        }
+        let (alpha, dy) = (c.alpha, c.dy);
+        c.alpha *= OUT.at((at / 0.78).min(1.0));
+        c.dy -= 6.0 * (1.0 - SETTLE.at(at));
+        let inner = self.panel(now).grow(-1.0);
+        let b = MENU;
+        let (x, y) = (b.x + 14.0, b.y + 13.0);
+        let nodes = &self.menu_nodes;
+        let (note, _) = self.note();
+        let (fonts, glow) = (&mut self.fonts, &self.glow);
+        c.clipped(inner, |c| {
+            c.shadow(b, 13.0, 8.0, 20.0, rgb(0).fade(0.45));
+            c.fill(b, 13.0, rgb(0x2A2830));
+            c.border(b, 13.0, 1.0, EDGE);
+            for (words, at) in [("Model", y), ("Thinking effort", y + 76.3)] {
+                let text = fonts.text(words, STRONG, None);
+                fonts.draw(c, &text, x, at, INK);
+                c.fill(rect(x, at + 26.3, b.w - 28.0, 38.0), 10.0, rgb(0x18161C));
+            }
+            let options: Vec<Node> = nodes.iter().filter(|n| n.role == Role::Choice).cloned().collect();
+            choices(c, fonts, &options, glow, now, 9.0, rgb(0x2A2830), BODY);
+            let text = fonts.text(&note, SMALL, None);
+            fonts.draw(c, &text, x, y + 152.6 + (34.0 - text.height) / 2.0, SOFT);
+            if let Some(again) = nodes.iter().find(|n| n.id == Id::Again) {
+                c.fill(again.area, 9.0, GO.mix(GO_OVER, glow.at(Id::Again, now)));
+                let text = fonts.text("Ask again", STRONG, None);
+                centered(c, fonts, &text, again.area, ON_GO);
+            }
+        });
+        (c.alpha, c.dy) = (alpha, dy);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A popup with a clock that only moves when told to.
+    struct Test {
+        p: Popup,
+        now: f64,
+    }
+
+    const NONE: Held = Held { ctrl: false, shift: false, alt: false };
+    const CTRL: Held = Held { ctrl: true, shift: false, alt: false };
+    const SHIFT: Held = Held { ctrl: false, shift: true, alt: false };
+    const A: &str = "VERDICT | Ret | UPGRADE | You gain 9 Strength, 1% crit and 1% hit over Flame Wrath. You lose its fire proc.\nVERDICT | Prot | SKIP | It's two-handed, so you'd have to give up your shield.\n\nKeep Flame Wrath for big pulls.";
+
+    impl Test {
+        fn new() -> Test {
+            let mut t = Test { p: Popup::new(Fonts::new(1.0).unwrap(), Feel { still: false, blink: 530.0 }), now: 5000.0 };
+            t.say(Say::Room(560.0));
+            t
+        }
+        fn wait(&mut self, time: f64) {
+            let end = self.now + time;
+            while self.now < end {
+                self.now += FRAME;
+                self.p.tick(self.now);
+            }
+        }
+        fn say(&mut self, say: Say) {
+            self.p.say(self.now, &say);
+        }
+        fn show(&mut self, summoned: bool) {
+            self.say(Say::Show { summoned, empty: self.p.turns.is_empty() });
+            if summoned {
+                self.send(Input::Focus(true));
+            }
+        }
+        fn ask(&mut self, text: &str, item: Option<(&str, &str)>, fresh: bool) {
+            let item = item.map(|(name, note)| Item { name: name.into(), note: note.into(), quest: false });
+            self.say(Say::Question { text: text.into(), item, fresh, again: false, model: "sonnet".into(), effort: "medium".into() });
+        }
+        fn answer(&mut self, text: &str) {
+            self.say(Say::Answer { text: text.into(), failed: false });
+        }
+        fn send(&mut self, input: Input) {
+            self.p.input(self.now, input);
+        }
+        fn at(&self, id: Id) -> (f64, f64) {
+            let b = self.p.nodes.iter().find(|n| n.id == id).unwrap_or_else(|| panic!("{id:?} isn't there")).area;
+            (b.x + b.w / 2.0, b.y + b.h / 2.0)
+        }
+        fn there(&self, id: Id) -> bool {
+            self.p.nodes.iter().any(|n| n.id == id)
+        }
+        fn press(&mut self, x: f64, y: f64, times: u32) {
+            self.send(Input::Move { x, y });
+            self.send(Input::Down { x, y, times, shift: false });
+            self.send(Input::Up { x, y });
+        }
+        fn click(&mut self, id: Id) {
+            let (x, y) = self.at(id);
+            self.press(x, y, 1);
+        }
+        fn key(&mut self, key: Key, held: Held) {
+            self.send(Input::Key(key, held));
+        }
+        fn out(&mut self) -> Vec<Do> {
+            std::mem::take(&mut self.p.out)
+        }
+        fn height(&self) -> f64 {
+            self.p.height.at(self.now)
+        }
+        /// Everything that can be read in the chat right now.
+        fn seen(&self) -> String {
+            self.p.nodes.iter().filter(|n| matches!(n.id, Id::Said(..) | Id::Words(_))).map(|n| n.name.as_str()).collect::<Vec<_>>().join("\n")
+        }
+        fn note(&self) -> String {
+            self.p.nodes.iter().find(|n| n.id == Id::Note).map(|n| n.name.clone()).unwrap_or_default()
+        }
+    }
+
+    #[test]
+    fn a_question_from_the_game_from_start_to_finish() {
+        let mut t = Test::new();
+        t.show(false);
+        t.ask("[Flameslash Crescent] Is this an upgrade for any of my equipment sets?", Some(("Flameslash Crescent", "50.6 DPS")), true);
+        t.wait(400.0);
+        assert_eq!((t.p.title.as_str(), t.p.opacity(t.now), t.p.slide.at(t.now)), ("Thinking", 1.0, 0.0));
+        let short = t.height();
+        assert!(!t.seen().contains("upgrade")); // the heading says enough
+        t.say(Say::Partial("Let me look that up".into()));
+        t.wait(300.0);
+        t.say(Say::Searching);
+        assert_eq!(t.p.title, "Searching");
+        for end in (0..A.len()).step_by(23) {
+            t.say(Say::Partial(A[..end + 23.min(A.len() - end)].into()));
+            t.wait(60.0);
+            assert!(!t.seen().contains("VERDICT") && !t.seen().contains(" | "), "{}", t.seen());
+            assert!(end < 60 || !t.seen().contains("Let me"), "{}", t.seen());
+        }
+        assert_eq!(t.p.title, "Answering");
+        t.ask("[x] upgrade", Some(("B", "")), true);
+        t.answer(A); // all at once
+        for _ in 0..40 {
+            t.wait(FRAME);
+            assert!(!t.seen().contains("VERDICT") && !t.seen().contains(" | "), "{}", t.seen());
+        }
+        t.wait(700.0);
+        assert!(t.p.title == "Ask Claude" && t.p.counting.is_some() && t.height() > short + 80.0);
+        assert!(t.seen().contains("\u{2191} Upgrade") && t.seen().contains("\u{2715} Skip") && t.seen().contains("Keep Flame Wrath"));
+        assert_eq!(t.p.size(t.now), (460.0, t.height() + 44.0));
+        // Nobody touches it, so it goes away by itself.
+        t.wait(19000.0);
+        assert!(t.p.is_open());
+        t.wait(1500.0);
+        assert!(!t.p.is_open());
+        assert_eq!(t.out(), [Do::Closing, Do::Faded]);
+        assert_eq!(t.p.tick(t.now), Next::Never); // and then nothing happens anymore
+    }
+
+    #[test]
+    fn stays_while_it_is_used() {
+        let mut t = Test::new();
+        t.show(false);
+        t.ask("x upgrade", Some(("A", "b")), true);
+        t.answer("Yes.");
+        t.wait(700.0);
+        let (x, y) = t.at(Id::Title);
+        t.send(Input::Move { x, y }); // pointing at it stops the clock
+        assert!(t.p.counting.is_none());
+        t.send(Input::Leave);
+        assert!(t.p.counting.is_some());
+        t.click(Id::Words(0)); // and using it keeps it
+        assert_eq!(t.out(), [Do::Engage]);
+        t.send(Input::Focus(true));
+        t.send(Input::Leave);
+        t.wait(25000.0);
+        assert!(t.p.is_open() && t.p.counting.is_none());
+    }
+
+    #[test]
+    fn typing_and_following_up() {
+        let mut t = Test::new();
+        t.show(true);
+        t.send(Input::Typed("Is it worth 40g?".into()));
+        t.key(Key::Enter, NONE);
+        assert_eq!(t.out(), [Do::Typed("Is it worth 40g?".into())]);
+        t.say(Say::Sent);
+        assert!(t.p.field.is_empty());
+        t.ask("Is it worth 40g?", None, false);
+        t.send(Input::Typed("And".into()));
+        t.key(Key::Enter, NONE); // one at a time
+        assert_eq!((t.out(), t.p.field.words()), (vec![], "And".into()));
+        let long = "Yes. ".to_string() + &"This is a longer answer that keeps going for a while. ".repeat(22);
+        t.say(Say::Partial(long[..300].into()));
+        t.wait(300.0);
+        t.answer(&long);
+        t.wait(1600.0);
+        assert!(t.height() == 560.0 && t.p.long);
+        assert_eq!(t.p.scroll.at(t.now), 0.0); // a long first answer is read from its top
+        t.ask("So?", None, false);
+        t.wait(50.0);
+        assert!((t.p.scroll.at(t.now) - t.p.most(t.now)).abs() < 1.0, "a follow-up is in view");
+        t.answer("Yes.");
+        t.wait(300.0);
+        t.key(Key::Letter('A'), CTRL);
+        t.key(Key::Back, NONE);
+        t.click(Id::Send);
+        assert_eq!(t.out(), []); // nothing to send
+    }
+
+    #[test]
+    fn a_new_item_starts_its_own_view() {
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("[x] Is this an upgrade?", Some(("Freezing Band", "needs level 47")), true);
+        t.answer(A);
+        t.wait(1100.0);
+        t.ask("[x] Is this an upgrade?", Some(("Tooth of Eranikus", "37.1 DPS")), true);
+        t.answer("KEEP | Prot | Already in this set.");
+        t.wait(900.0);
+        assert!(!t.seen().contains("Freezing Band") && t.seen().contains("Tooth of Eranikus") && t.seen().contains("\u{2713} In use"));
+        assert!(t.height() < 300.0 && !t.p.long);
+        t.ask("Why?", None, false);
+        t.answer("Because.");
+        t.wait(700.0);
+        assert!(t.seen().contains("Tooth of Eranikus") && t.seen().contains("Because."));
+        t.send(Input::Wheel { notches: 5.0 }); // older ones are a scroll away
+        t.wait(200.0);
+        assert!(t.seen().contains("Freezing Band"), "{}", t.seen());
+    }
+
+    #[test]
+    fn one_question_right_after_another() {
+        let mut t = Test::new();
+        t.show(false);
+        t.ask("one", None, true);
+        t.answer("First answer in full.");
+        t.ask("two", None, false);
+        t.wait(60.0);
+        assert!(t.seen().contains("First answer in full.") && t.p.title == "Thinking");
+        t.answer("Second.");
+        t.wait(400.0);
+        assert!(t.seen().contains("Second.") && t.p.title == "Ask Claude");
+    }
+
+    #[test]
+    fn choosing_a_model_and_asking_again() {
+        let mut t = Test::new();
+        t.show(true);
+        t.wait(400.0);
+        let small = t.height();
+        let (x, _) = t.at(Id::Pick);
+        assert!((x - WIDTH / 2.0).abs() < 1.0);
+        t.click(Id::Pick);
+        t.wait(400.0);
+        assert!(t.height() > small + 80.0 && t.note() == "Used for your next question" && !t.there(Id::Again));
+        t.key(Key::Escape, NONE);
+        t.wait(400.0);
+        assert!(t.height() == small && t.p.is_open());
+        t.ask("[x] Is this an upgrade?", Some(("A", "b")), true);
+        t.click(Id::Pick);
+        assert_eq!(t.note(), "This question uses Sonnet, medium");
+        t.answer(A);
+        t.wait(1200.0);
+        assert_eq!(t.note(), "This answer used Sonnet, medium");
+        t.say(Say::Newer(Some("9.9.9".into())));
+        t.out();
+        t.click(Id::Model(2));
+        t.click(Id::Effort(2));
+        assert_eq!(t.out(), [Do::Choose("model", "opus".into()), Do::Choose("effort", "high".into())]);
+        assert!(t.there(Id::Again) && t.note() == "Used from your next question on");
+        let area = |id| t.p.nodes.iter().find(|n| n.id == id).unwrap().area;
+        assert!(area(Id::Newer).x >= area(Id::Pick).right() && area(Id::Pick).x >= X + 33.0 + 76.0);
+        t.click(Id::Again);
+        assert!(t.out() == [Do::Again] && !t.p.menu_open());
+        let turns = t.p.turns.len();
+        t.say(Say::Question { text: "[x] Is this an upgrade?".into(), item: Some(Item { name: "A".into(), ..Default::default() }), fresh: true, again: true,
+                              model: "opus".into(), effort: "high".into() });
+        assert_eq!(t.p.turns.len(), turns); // the new answer takes the old one's place
+        t.answer("KEEP | Ret | Same.");
+        t.wait(900.0);
+        t.say(Say::Status(Box::new(crate::ui::Status { model: "haiku".into(), effort: "low".into(), ..Default::default() })));
+        assert_eq!(t.p.pick_words(), "Haiku, low"); // changed in the settings window
+        t.click(Id::Pick);
+        t.wait(400.0);
+        t.click(Id::Send); // anywhere else closes the menu
+        assert!(!t.p.menu_open());
+    }
+
+    #[test]
+    fn everything_works_from_the_keyboard() {
+        let mut t = Test::new();
+        t.show(true);
+        assert_eq!(t.p.focus(), Some(Id::Text));
+        let mut order = Vec::new();
+        for _ in 0..5 {
+            t.key(Key::Tab, NONE);
+            order.push(t.p.focus().unwrap());
+        }
+        assert_eq!(order, [Id::Send, Id::Pick, Id::New, Id::Close, Id::Text]);
+        t.key(Key::Tab, SHIFT);
+        t.key(Key::Tab, SHIFT);
+        t.key(Key::Tab, SHIFT);
+        assert_eq!(t.p.focus(), Some(Id::Pick));
+        t.key(Key::Space, NONE);
+        t.send(Input::Typed(" ".into()));
+        assert!(t.p.menu_open() && t.p.field.is_empty());
+        t.key(Key::Tab, SHIFT);
+        assert_eq!(t.p.focus(), Some(Id::Effort(1)));
+        t.out();
+        t.key(Key::Right, NONE);
+        assert_eq!((t.out(), t.p.focus()), (vec![Do::Choose("effort", "high".into())], Some(Id::Effort(2))));
+        t.key(Key::Escape, NONE);
+        t.key(Key::Escape, NONE);
+        assert!(!t.p.is_open());
+    }
+
+    #[test]
+    fn a_new_chat_and_small_things() {
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("one", None, false);
+        t.answer("Answer.");
+        t.wait(600.0);
+        t.say(Say::Notice("I'll answer that one next".into()));
+        assert!(!t.there(Id::Pick) && t.p.title == "I'll answer that one next");
+        t.wait(5100.0);
+        assert!(t.there(Id::Pick) && t.p.title == "Ask Claude");
+        t.out();
+        t.click(Id::New);
+        t.wait(400.0);
+        assert!(t.out() == [Do::NewChat] && t.height() == 110.0 && t.p.empty && t.p.focus() == Some(Id::Text));
+        t.answer("Too late."); // of a chat that is gone
+        assert!(t.seen().is_empty());
+        t.press(X + 60.0, Y + 20.0, 1); // on the title
+        assert_eq!(t.out(), [Do::Drag(X + 60.0, Y + 20.0)]);
+        t.click(Id::Close);
+        assert_eq!(t.out(), [Do::Closing]);
+        t.show(false); // shown again before it has faded
+        t.wait(400.0);
+        assert!(t.p.opacity(t.now) == 1.0 && t.out().is_empty());
+    }
+
+    #[test]
+    fn answers_can_be_copied() {
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("one", None, false);
+        t.answer("Keep it for later.");
+        t.ask("two", None, false);
+        t.answer("Sell it now.");
+        t.wait(900.0);
+        let area = |t: &Test, i| t.p.nodes.iter().find(|n| n.id == Id::Words(i)).unwrap().area;
+        let b = area(&t, 1);
+        t.press(b.x + 8.0, b.y + 8.0, 2);
+        t.out();
+        t.key(Key::Letter('C'), CTRL);
+        assert_eq!(t.out(), [Do::Copy("Sell".into())]);
+        t.key(Key::Letter('A'), CTRL);
+        t.key(Key::Letter('C'), CTRL);
+        assert_eq!(t.out(), [Do::Copy("Keep it for later.\nSell it now.".into())]);
+        t.send(Input::Down { x: b.x, y: b.y + 8.0, times: 1, shift: false });
+        t.send(Input::Move { x: b.right(), y: b.y + 8.0 });
+        t.send(Input::Up { x: b.right(), y: b.y + 8.0 });
+        t.out();
+        t.key(Key::Letter('C'), CTRL);
+        assert_eq!(t.out(), [Do::Copy("Sell it now.".into())]);
+        t.click(Id::Text);
+        assert!(t.p.chosen.is_none());
+    }
+
+    #[test]
+    fn the_scrollbar_can_be_dragged() {
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("one", None, false);
+        t.answer(&"A line of words.\n".repeat(80));
+        t.wait(2500.0);
+        assert!(t.there(Id::Bar));
+        let thumb = t.p.thumb(t.now).unwrap();
+        let (x, y) = (thumb.x + 4.0, thumb.y + 5.0);
+        t.send(Input::Down { x, y, times: 1, shift: false });
+        t.send(Input::Move { x, y: y + 100.0 });
+        let there = t.p.scroll.at(t.now);
+        assert!(there > 100.0, "{there}");
+        t.send(Input::Move { x, y: y + 5000.0 });
+        assert_eq!(t.p.scroll.at(t.now), t.p.most(t.now));
+        t.send(Input::Up { x, y });
+        t.send(Input::Wheel { notches: 100.0 });
+        t.wait(300.0);
+        assert_eq!(t.p.scroll.at(t.now), 0.0);
+    }
+
+    #[test]
+    fn without_animations_everything_is_there_at_once() {
+        let mut t = Test::new();
+        t.p.feel(Feel { still: true, blink: 0.0 });
+        t.show(true);
+        assert_eq!((t.p.opacity(t.now), t.p.slide.at(t.now)), (1.0, 0.0));
+        t.ask("one", None, false);
+        t.answer("Answer.");
+        t.wait(40.0);
+        assert!(t.seen().contains("Answer.") && !t.p.busy);
+        assert_eq!(t.p.tick(t.now), Next::Never);
+    }
+
+    #[test]
+    fn fits_another_screen() {
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("one", None, false);
+        t.answer("Answer.");
+        t.wait(600.0);
+        let size = |t: &Test| t.p.placed[0].pieces.iter().find_map(|p| if let What::Words(text, _) = &p.kind { Some(text.glyph_size()) } else { None }).unwrap();
+        let before = (size(&t), t.height());
+        t.p.rescale(2.0, t.now);
+        t.wait(400.0);
+        assert!((size(&t) - 2.0 * before.0).abs() < 0.1 && (t.height() - before.1).abs() <= 1.0);
+    }
+
+    #[test]
+    fn buttons_without_words_say_what_they_do() {
+        let mut t = Test::new();
+        t.show(true);
+        t.say(Say::Newer(Some("9.9.9".into())));
+        let (x, y) = t.at(Id::Newer);
+        t.send(Input::Move { x, y });
+        assert_eq!(t.p.hint, Some(t.now + 500.0));
+        assert!(matches!(t.p.tick(t.now + 300.0), Next::At(_)));
+        let (x, y) = t.at(Id::Close);
+        t.send(Input::Move { x, y });
+        assert_eq!(t.p.hint, None);
+    }
+}
