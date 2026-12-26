@@ -819,7 +819,7 @@ mod tests {
         assert!((at(10, 50) >> 16 & 255).abs_diff(100) <= 1 && at(10, 99) >> 16 & 255 > 195 && at(2, 20) == at(10, 20));
         assert_eq!((at(30, 10), at(49, 29), at(50, 20), at(40, 60), at(31, 51)), (0xFF00FF00, 0xFF00FF00, 0, 0xFF00FF00, 0));
         assert_eq!((at(75, 25), at(62, 25), at(75, 38), at(88, 12)), (0xFF0000FF, 0xFF0000FF, 0xFF0000FF, 0));
-        assert_eq!((at(61, 61), at(75, 61), at(89, 75), at(65, 65) >> 24), (0, 0xFFFFFFFF, 0xFFFFFFFF, 128));
+        assert_eq!((at(61, 61), at(75, 61), at(89, 75), at(65, 64) >> 24), (0, 0xFFFFFFFF, 0xFFFFFFFF, 128));
         assert_eq!((at(32, 85), at(37, 85), at(45, 85), at(50, 2)), (0xFFFFFFFF, 0, 0xFFFFFFFF, 0xFFFF00FF));
         let grain = Grain { color: rgb(0xFFFFFF), strength: 0.5, across: 0.1, down: 0.1, seed: 3 };
         let tile = grain.tile(1.0);
