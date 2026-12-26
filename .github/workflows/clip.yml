@@ -18,15 +18,18 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           function Try-Copying($name) {
-            $bad = 0; $watch = [Diagnostics.Stopwatch]::StartNew()
-            foreach ($i in 1..400) { try { Set-Clipboard -Value "text $i" -ErrorAction Stop } catch { $bad++ }; Start-Sleep -Milliseconds (Get-Random -Maximum 60) }
-            "RESULT $name : $bad of 400 copies failed, $([int]$watch.Elapsed.TotalSeconds) s"
-          }
-          foreach ($round in 1..2) {
-            Try-Copying 'no app'
-            foreach ($which in 'old', 'new') {
-              $p = Start-Process ".\$which.exe" '--hidden' -PassThru; Start-Sleep 6
-              Try-Copying "$which app"
-              Stop-Process $p -Force; Start-Sleep 2
+            $bad = 0; $slow = 0
+            foreach ($i in 1..500) {
+              $watch = [Diagnostics.Stopwatch]::StartNew()
+              try { Set-Clipboard -Value "text $i" -ErrorAction Stop } catch { $bad++ }
+              if ($watch.ElapsedMilliseconds -gt 70) { $slow++ }
+              Start-Sleep -Milliseconds (150 + (Get-Random -Maximum 50))
             }
+            "RESULT $name : of 500 copies $bad failed, $slow had to wait"
+          }
+          Try-Copying 'no app'
+          foreach ($which in 'old', 'new', 'old', 'new') {
+            $p = Start-Process ".\$which.exe" '--hidden' -PassThru; Start-Sleep 6
+            Try-Copying "$which app"
+            Stop-Process $p -Force; Start-Sleep 2
           }
