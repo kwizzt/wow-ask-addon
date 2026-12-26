@@ -14,8 +14,11 @@ const SYSTEM: &str = "You answer questions from a player of World of Warcraft: F
     Search the web when the answer depends on Forever-specific facts, and say so when you are unsure. \
     Answer in plain text without markdown, tables, links or emoji, in under 130 words, with the answer first. \
     Exception: when the question asks whether an item is an upgrade and equipment sets are listed, start with one line \
-    per set heading, exactly like this: VERDICT | set name as written | UPGRADE or SIDEGRADE or SKIP | reason in under 18 words. \
-    If the set already uses this very item, write KEEP instead, with a reason in under 6 words. \
+    per set heading. Every such line has four parts and starts with the word VERDICT, like these examples:\n\
+    VERDICT | Healing | UPGRADE | Gain 9 Intellect, lose 4 Spirit.\n\
+    VERDICT | Tank, Farming | KEEP | Already in both sets.\n\
+    The second part is the set heading as written. The third is UPGRADE, SIDEGRADE, SKIP, or KEEP when the set already uses this very item. \
+    The fourth is the reason in under 18 words. \
     After those lines, add at most one short sentence, only if it helps.";
 
 pub enum Progress {

@@ -118,25 +118,40 @@ function question({ text: asked, item, fresh }) {
   place();
 }
 
-const VERDICT = /^\W*VERDICT\s*\|\s*(.+?)\s*\|\s*\W*(UPGRADE|SIDEGRADE|SKIP|KEEP)\b\W*?\|\s*(.*)$/i;
+const KINDS = ['UPGRADE', 'SIDEGRADE', 'SKIP', 'KEEP'];
+/* "VERDICT | set | KIND | reason", but also without the first word or with the middle two swapped. */
+function verdict(line) {
+  const parts = line.split('|').map((p) => p.trim());
+  if (/^\W*VERDICT\W*$/i.test(parts[0])) parts.shift();
+  if (parts.length < 3) return null;
+  const kinds = parts.slice(0, 2).map((p) => KINDS.indexOf(p.replace(/\W/g, '').toUpperCase()));
+  const at = kinds[1] >= 0 ? 1 : 0;
+  if (kinds[at] < 0) return null;
+  return { set: parts[1 - at], kind: KINDS[kinds[at]], reason: parts.slice(2).join(' | ') };
+}
+/* A verdict line still being written waits until it can be shown properly. */
+function unfinished(line) {
+  const start = line.replace(/^\W+/, '');
+  return line.includes('|') || (start && ['VERDICT', ...KINDS].some((word) => word.startsWith(start.trim())));
+}
 const MARKS = { UPGRADE: '\u2191 Upgrade', SIDEGRADE: '\u2194 Sidegrade', SKIP: '\u2715 Skip', KEEP: '\u2713 In use' };
 
 function draw(t) {
   const lines = t.full.slice(0, t.shown).split('\n'), rest = [];
   let row = 0;
   for (const line of lines) {
-    const m = line.match(VERDICT);
+    const m = verdict(line);
     if (m) {
       if (!t.rows[row]) {
         const box = add('div', 'verdict', undefined, t.box);
-        const name = add('div', '', m[1], box), kind = m[2].toUpperCase();
-        add('i', kind, MARKS[kind], name);
+        const name = add('div', '', m.set, box);
+        add('i', m.kind, MARKS[m.kind], name);
         t.rows[row] = add('div', '', '', box);
         t.box.append(t.words);
       }
-      t.rows[row++].textContent = m[3];
-    } else if (t.done || !/^\W*(V|VE|VER|VERD|VERDI|VERDIC|VERDICT\b.*)$/i.test(line)) {
-      rest.push(line);                     // a verdict line still being written waits
+      t.rows[row++].textContent = m.reason;
+    } else if (t.done || !unfinished(line)) {
+      rest.push(line);
     }
   }
   t.words.textContent = rest.join('\n').trim();

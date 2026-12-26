@@ -1,5 +1,9 @@
 # Changes
 
+## 0.9.1
+
+- Fixed: verdicts sometimes showed as plain text instead of colored rows.
+
 ## 0.9.0
 
 - A new app, rebuilt from scratch. The popup grows and fades smoothly, answers appear as Claude writes them, and it uses almost no processor time while you play.
