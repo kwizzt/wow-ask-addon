@@ -125,6 +125,34 @@ struct Mask {
     data: Vec<u8>,
 }
 
+/// A simple, quick hash: glyphs are looked up thousands of times for every picture.
+#[derive(Default)]
+struct Quick(u64);
+
+impl std::hash::Hasher for Quick {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.write_u64(*b as u64));
+    }
+    fn write_u8(&mut self, v: u8) {
+        self.write_u64(v as u64);
+    }
+    fn write_u16(&mut self, v: u16) {
+        self.write_u64(v as u64);
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(v as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+}
+
 type GlyphKey = (usize, u32, u16, u8, bool);
 type TextKey = (String, u64, bool, u64, u64);
 
@@ -134,7 +162,7 @@ pub struct Fonts {
     pub scale: f64,
     formats: HashMap<(u64, bool, u64, u64), (IDWriteTextFormat, f64)>,
     texts: HashMap<TextKey, (Rc<Text>, bool)>, // whether it was used lately
-    masks: HashMap<GlyphKey, Mask>,
+    masks: HashMap<GlyphKey, Mask, std::hash::BuildHasherDefault<Quick>>,
     faces: HashMap<usize, IDWriteFontFace>, // kept, so an address always means the same font
     tables: HashMap<u8, [u8; 256]>,
 }
@@ -173,7 +201,7 @@ impl Fonts {
                 all.as_ref().is_some_and(|all: &IDWriteFontCollection| all.FindFamilyName(PCWSTR(wide(name).as_ptr()), &mut at, &mut found).is_ok()) && found.as_bool()
             };
             let family = ["Segoe UI Variable Text", "Segoe UI", "Inter"].into_iter().find(|f| there(f)).unwrap_or("Arial");
-            Ok(Fonts { factory, family: wide(family), scale, formats: HashMap::new(), texts: HashMap::new(), masks: HashMap::new(),
+            Ok(Fonts { factory, family: wide(family), scale, formats: HashMap::new(), texts: HashMap::new(), masks: HashMap::default(),
                        faces: HashMap::new(), tables: HashMap::new() })
         }
     }
@@ -303,30 +331,31 @@ impl Fonts {
                     continue;
                 }
                 let mask = self.mask(&run.face, run.size, glyph, sub, lcd);
+                let (x0, y0) = (px + mask.left, py + mask.top);
+                let (from, to) = (c.clip.0.max(x0), c.clip.2.min(x0 + mask.width));
+                if from >= to {
+                    continue;
+                }
                 let per = if lcd { 3 } else { 1 };
-                for row in 0..mask.height {
-                    let py = py + mask.top + row;
-                    if py < c.clip.1 || py >= c.clip.3 {
-                        continue;
-                    }
-                    for column in 0..mask.width {
-                        let px = px + mask.left + column;
-                        if px < c.clip.0 || px >= c.clip.2 {
-                            continue;
-                        }
-                        let from = ((row * mask.width + column) * per) as usize;
-                        let under = &mut c.pixels[(py * c.width + px) as usize];
-                        if lcd {
+                let (skip, count) = ((from - x0) as usize, (to - from) as usize);
+                for py in c.clip.1.max(y0)..c.clip.3.min(y0 + mask.height) {
+                    let row = ((py - y0) * mask.width) as usize + skip;
+                    let row = &mask.data[row * per..(row + count) * per];
+                    let line = (py * c.width + from) as usize;
+                    let line = &mut c.pixels[line..line + count];
+                    if lcd {
+                        for (under, parts_of) in line.iter_mut().zip(row.chunks_exact(3)) {
                             let mut out = 0xFF00_0000;
                             for (i, shift) in [16, 8, 0].into_iter().enumerate() {
-                                let a = table[mask.data[from + i] as usize] as u32 * strength >> 8;
+                                let a = table[parts_of[i] as usize] as u32 * strength >> 8;
                                 out |= ((parts[i] * a + (*under >> shift & 255) * (255 - a) + 127) / 255) << shift;
                             }
                             *under = out;
-                        } else {
-                            let a = table[mask.data[from] as usize] as u32 * strength >> 8;
-                            if a > 0 {
-                                *under = over(*under, parts, a.min(255));
+                        }
+                    } else {
+                        for (under, v) in line.iter_mut().zip(row) {
+                            if *v > 0 {
+                                *under = over(*under, parts, (table[*v as usize] as u32 * strength >> 8).min(255));
                             }
                         }
                     }
@@ -416,9 +445,9 @@ impl Text {
         std::iter::once(0).chain(parts.iter().map(|p| { at += p.length as usize; at })).collect()
     }
 
-    /// The fonts that were used, to see what stands in for missing letters.
-    pub fn fonts(&self) -> usize {
-        self.runs.iter().map(|r| r.face.as_raw() as usize).collect::<std::collections::HashSet<_>>().len()
+    /// How large the letters are, in real pixels.
+    pub fn glyph_size(&self) -> f64 {
+        self.runs.first().map_or(0.0, |r| r.size as f64)
     }
 }
 

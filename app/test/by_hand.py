@@ -282,3 +282,59 @@ u.PostMessageW(handle("Ask Claude"), 0x10, 0, 0)
 wait("the settings close again", lambda: not window("Ask Claude"))
 assert app.poll() is None
 print("ok    every setting")
+
+# ---- things that are easy to miss ----
+
+
+class Icon(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("window", wintypes.HWND), ("id", wintypes.UINT), ("guid", ctypes.c_byte * 16)]
+
+
+class Notify(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("window", wintypes.HWND), ("id", wintypes.UINT), ("rest", ctypes.c_byte * (976 - 20))]
+
+
+def icon_there():
+    r = wintypes.RECT()
+    return ctypes.windll.shell32.Shell_NotifyIconGetRect(ctypes.byref(Icon(ctypes.sizeof(Icon), handle(HUB).value, 1)), ctypes.byref(r)) == 0
+
+
+if icon_there():
+    gone = Notify(976, handle(HUB).value, 1)
+    ctypes.windll.shell32.Shell_NotifyIconW(2, ctypes.byref(gone))
+    time.sleep(0.5)
+    assert not icon_there()
+    u.PostMessageW(handle(HUB), u.RegisterWindowMessageW("TaskbarCreated"), 0, 0)
+    wait("the icon comes back when the taskbar restarts", icon_there, 5)
+    print("ok    the icon by the clock comes back")
+else:
+    print("info  this machine shows no icons by the clock, so that wasn't tried")
+
+u.PostMessageW(handle(HUB), TRAY, 0, 0x400)
+wait("the settings open once more", lambda: window("Ask Claude"))
+time.sleep(1)
+hit("Ask Claude", "Ctrl+Alt+F9")
+assert "Press keys..." in names_in("Ask Claude")
+u.PostMessageW(handle("Ask Claude"), 0x10, 0, 0)
+wait("the settings close while choosing keys", lambda: not window("Ask Claude"))
+time.sleep(0.3)
+press(0x11, 0x12, 0x78)
+wait("the old keys work again", drawn, 5)
+time.sleep(0.4)
+press(0x11, 0x12, 0x78)
+wait("and hide the popup", lambda: not shown(), 3)
+print("ok    closing the settings while choosing keys")
+
+click(300, 600)
+count = len(asked())
+u.PostMessageW(handle(HUB), TRAY, 300 | 300 << 16, 0x7B)  # a right click on the icon
+wait("the icon's menu opens", lambda: u.FindWindowW("#32768", None), 5)
+picture("menu of the icon")
+copy(block(60, "Question: while the menu is open?\n\nCharacter: level 54 Human Paladin"))
+wait("a question doesn't wait for the menu", lambda: len(asked()) == count + 1, 8)
+wait("nor does its answer", lambda: "Western Plaguelands." in names_in(OVERLAY), 8)
+print("ok    answers while the icon's menu is open")
+u.PostMessageW(handle(HUB), 0x1F, 0, 0)  # closes the menu
+time.sleep(0.5)
+click(300, 600)
+assert app.poll() is None

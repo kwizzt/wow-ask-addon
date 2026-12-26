@@ -16,6 +16,8 @@ pub struct Field {
     pub since: f64, // when the caret last moved, which starts its blinking anew
 }
 
+const MOST: usize = 4000; // letters, which is far more than a question needs
+
 /// What a key asks of the window.
 #[derive(PartialEq, Debug)]
 pub enum Wish {
@@ -73,7 +75,7 @@ impl Field {
     /// Puts text at the caret, in place of what is chosen.
     pub fn insert(&mut self, words: &str, typing: bool) {
         let clean: String = words.replace("\r\n", " ").chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
-            .filter(|c| !c.is_control()).collect();
+            .filter(|c| !c.is_control()).take(MOST.saturating_sub(self.text.len())).collect();
         if clean.is_empty() {
             return;
         }

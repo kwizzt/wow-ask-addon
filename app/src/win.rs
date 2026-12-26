@@ -31,7 +31,7 @@ mod imp {
     use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicIsize, Ordering};
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MonitorFromPoint, MONITOR_DEFAULTTONULL};
+    use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MonitorFromPoint, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
     use windows_sys::Win32::System::DataExchange::{
         AddClipboardFormatListener, CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
         RegisterClipboardFormatW,
@@ -40,7 +40,7 @@ mod imp {
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows_sys::Win32::System::Registry::*;
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -237,8 +237,16 @@ mod imp {
     pub fn main_screen() -> Area {
         unsafe {
             let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            Area { x: 0, y: 0, width, height, scale: GetDpiForSystem() as f64 / 96.0 }
+            let a = Area { x: 0, y: 0, width, height, scale: 1.0 };
+            Area { scale: scale_at(a.x, a.y), ..a }
         }
+    }
+
+    /// The display scale of the screen at a place, or of the nearest one.
+    pub fn scale_at(x: i32, y: i32) -> f64 {
+        let (mut across, mut down) = (96, 96);
+        unsafe { GetDpiForMonitor(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut across, &mut down) };
+        across.max(48) as f64 / 96.0
     }
 
     /// Whether a remembered place still shows most of the popup, for when a monitor was unplugged.

@@ -121,10 +121,12 @@ pub struct Popup {
     pressed_by_key: bool, // the space that pressed a button isn't typed as well
     ringed: bool, // the focus came from the keyboard, so it is shown
     glow: Glow,
+    hint: Option<f64>, // when the words for the button under the mouse appear
     press: Press,
     chosen: Option<(Place, Place)>,
     caret: Rect,
     menu_nodes: Vec<Node>,
+    ground: ([u64; 6], Vec<u32>), // the empty panel as last painted, and what it was painted for
 }
 
 impl Popup {
@@ -134,8 +136,8 @@ impl Popup {
             long: false, slide: Anim::still(24.0), fade: Anim::still(0.0), height: Anim::still(112.0), scroll: Anim::still(0.0), stick: true,
             turns: Vec::new(), placed: Vec::new(), count: 0, writing: false, first: None, title: "Ask Claude".into(), notice: None, newer: false,
             empty: true, model: "sonnet".into(), effort: "medium".into(), answered_with: None, menu: Anim::still(0.0), faded_at: None,
-            counting: None, dimmed: Anim::still(1.0), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(),
-            press: Press::Nothing, chosen: None, caret: Rect::default(), menu_nodes: Vec::new(),
+            counting: None, dimmed: Anim::still(1.0), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(), hint: None,
+            press: Press::Nothing, chosen: None, caret: Rect::default(), menu_nodes: Vec::new(), ground: Default::default(),
         };
         popup.lay_out(0.0);
         popup
@@ -143,6 +145,20 @@ impl Popup {
 
     pub fn feel(&mut self, feel: Feel) {
         self.feel = feel;
+    }
+
+    /// For another screen: everything is laid out anew at its scale.
+    pub fn rescale(&mut self, scale: f64, now: f64) {
+        self.fonts.forget(scale);
+        self.fit(now);
+        self.lay_out(now);
+    }
+
+    /// Gives memory back while the popup is hidden.
+    pub fn rest(&mut self) {
+        self.fonts.forget(self.fonts.scale);
+        self.ground = Default::default();
+        self.place_turns();
     }
 
     fn time(&self, time: f64) -> f64 {
@@ -704,6 +720,7 @@ impl Popup {
             Input::Cancel => self.press = Press::Nothing,
             Input::Leave => {
                 self.glow.point(None, now, self.feel.still);
+                self.hint = None;
                 if self.over && self.press == Press::Nothing {
                     self.over = false;
                     self.linger(now);
@@ -808,6 +825,9 @@ impl Popup {
             self.linger(now);
         }
         let hot = if inside { self.target(x, y) } else { None };
+        if hot != self.glow.hot() {
+            self.hint = hot.filter(|id| self.hint_words(*id).is_some()).map(|_| now + 500.0);
+        }
         self.glow.point(hot, now, self.feel.still);
         match self.press {
             Press::Words => {
@@ -945,6 +965,26 @@ impl Popup {
         }
     }
 
+    /// What a button without words is for.
+    fn hint_words(&self, id: Id) -> Option<&'static str> {
+        match id {
+            Id::Newer => Some("A new version is ready"),
+            Id::New if self.newer => Some("New chat"),
+            _ => None,
+        }
+    }
+
+    fn paint_hint(&mut self, c: &mut Canvas, now: f64) {
+        let Some(id) = self.glow.hot().filter(|_| self.hint.is_some_and(|at| now >= at) && self.press == Press::Nothing) else { return };
+        let (Some(words), Some((b, _))) = (self.hint_words(id), self.node(id)) else { return };
+        let text = self.fonts.text(words, SMALL, None);
+        let wide = text.width + 18.0;
+        let area = rect((b.x + b.w / 2.0 - wide / 2.0).min(X + INNER - 6.0 - wide), b.bottom() + 4.0, wide, 27.0);
+        c.fill(area, 7.0, rgb(0x3A3643));
+        c.border(area, 7.0, 1.0, EDGE);
+        self.fonts.draw(c, &text, area.x + 9.0, area.y + (27.0 - text.height) / 2.0, INK);
+    }
+
     // ---- time ----
 
     /// Moves everything on to this moment, and says when that is needed again.
@@ -982,6 +1022,9 @@ impl Popup {
         } else if waiting {
             next = Next::Frame;
         }
+        if let Some(at) = self.hint.filter(|at| *at > now) {
+            next = next.sooner(Next::At(at));
+        }
         for at in [self.faded_at, self.notice, self.counting.map(|since| since + LINGER)].into_iter().flatten() {
             next = next.sooner(Next::At(at));
         }
@@ -993,10 +1036,22 @@ impl Popup {
     pub fn paint(&mut self, c: &mut Canvas, now: f64) {
         c.dx = self.slide.at(now);
         let panel = self.panel(now);
-        c.shadow(panel, 16.0, 8.0, 22.0, rgb(0).fade(0.45));
-        c.fill(panel, 16.0, rgb(0x18161C).fade(0.96));
+        // The panel itself takes the most work and rarely changes, so it is kept.
+        let key = [c.width as u64, c.height as u64, c.scale.to_bits(), c.dx.to_bits(), panel.h.to_bits(), c.pixels[0] as u64];
+        if self.ground.0 == key && self.ground.1.len() == c.pixels.len() {
+            c.pixels.copy_from_slice(&self.ground.1);
+        } else {
+            c.shadow(panel, 16.0, 8.0, 22.0, rgb(0).fade(0.45));
+            c.fill(panel, 16.0, rgb(0x18161C).fade(0.96));
+            c.border(panel, 16.0, 1.0, rgb(0x4A4652));
+            // Kept once it is the same twice, not while it grows or slides.
+            self.ground.1.clear();
+            if self.ground.0 == key {
+                self.ground.1.extend_from_slice(c.pixels);
+            }
+            self.ground.0 = key;
+        }
         self.paint_chat(c, now);
-        c.border(panel, 16.0, 1.0, rgb(0x4A4652));
         self.paint_head(c, now);
         self.paint_field(c, now);
         if let Some(since) = self.counting {
@@ -1004,6 +1059,7 @@ impl Popup {
             c.clipped_round(panel.grow(-1.0), 15.0, |c| c.fill(rect(X, panel.bottom() - 3.0, INNER * left, 2.0), 0.0, GO));
         }
         self.paint_menu(c, now);
+        self.paint_hint(c, now);
         if self.ringed && self.focused {
             let shown = self.focus.and_then(|id| self.nodes.iter().find(|n| n.id == id && n.role != Role::Field));
             if let Some(n) = shown {
@@ -1528,5 +1584,33 @@ mod tests {
         t.wait(40.0);
         assert!(t.seen().contains("Answer.") && !t.p.busy);
         assert_eq!(t.p.tick(t.now), Next::Never);
+    }
+
+    #[test]
+    fn fits_another_screen() {
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("one", None, false);
+        t.answer("Answer.");
+        t.wait(600.0);
+        let size = |t: &Test| t.p.placed[0].pieces.iter().find_map(|p| if let What::Words(text, _) = &p.kind { Some(text.glyph_size()) } else { None }).unwrap();
+        let before = (size(&t), t.height());
+        t.p.rescale(2.0, t.now);
+        t.wait(400.0);
+        assert!((size(&t) - 2.0 * before.0).abs() < 0.1 && (t.height() - before.1).abs() <= 1.0);
+    }
+
+    #[test]
+    fn buttons_without_words_say_what_they_do() {
+        let mut t = Test::new();
+        t.show(true);
+        t.say(Say::Newer(Some("9.9.9".into())));
+        let (x, y) = t.at(Id::Newer);
+        t.send(Input::Move { x, y });
+        assert_eq!(t.p.hint, Some(t.now + 500.0));
+        assert!(matches!(t.p.tick(t.now + 300.0), Next::At(_)));
+        let (x, y) = t.at(Id::Close);
+        t.send(Input::Move { x, y });
+        assert_eq!(t.p.hint, None);
     }
 }

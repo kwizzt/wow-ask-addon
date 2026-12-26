@@ -12,6 +12,7 @@ use super::{Do, Feel, Say};
 use crate::win::{Handle, Signal};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -33,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WAKE: u32 = WM_APP + 1; // something is in the queue
 const TRAY: u32 = WM_APP + 2;
 const CHOSEN_BY_KEY: u32 = NIN_SELECT | 1;
+const LEAST: f64 = 5.0; // milliseconds between two pictures
 const TICK: usize = 1; // keeps things moving while Windows runs a loop of its own, as for menus
 
 /// Something to do on the windows' own thread.
@@ -45,7 +47,8 @@ pub enum Task {
     Checked(bool),
     OpenSettings,
     Summon,
-    Paused(bool),
+    /// Puts the tray icon in place, with the right words.
+    Tray { paused: bool },
     /// Pressed by a screen reader.
     Press { popup: bool, id: u64, focus: bool },
     Quit,
@@ -85,6 +88,9 @@ thread_local! {
     static CLICKS: Cell<(u32, i32, i32, u32)> = const { Cell::new((0, 0, 0, 0)) };
     static DEPTH: Cell<bool> = const { Cell::new(false) };
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
+    static POPUP_SCALE: Cell<f64> = const { Cell::new(1.0) };
+    static SWALLOW: Cell<bool> = const { Cell::new(false) }; // the letter of a key that was just chosen as the shortcut
+    static TASKS: RefCell<Option<Rc<dyn Fn(Task)>>> = const { RefCell::new(None) };
 }
 
 /// Memory that Windows can put on screen.
@@ -152,6 +158,7 @@ struct Ui {
     popup_on: Surface,
     shown: bool,
     wake: Next,
+    painted: (f64, f64), // when each window was last painted
     settings: Option<(Settings, Surface)>,
     settings_wake: Next,
     drag: Option<(POINT, POINT)>, // where the mouse and the popup were
@@ -189,6 +196,9 @@ fn dark_frame(window: HWND) {
 }
 
 fn scale_of(window: HWND) -> f64 {
+    if window == hwnd(popup_handle()) {
+        return POPUP_SCALE.get();
+    }
     let dpi = unsafe { GetDpiForWindow(window) };
     if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
 }
@@ -196,7 +206,7 @@ fn scale_of(window: HWND) -> f64 {
 // ---- starting and running ----
 
 /// Makes the windows, runs the app until it quits, and tells `act` what the user wants.
-pub fn run(start: impl FnOnce(), act: impl Fn(Do) + 'static, task: impl Fn(Task)) {
+pub fn run(start: impl FnOnce(), act: impl Fn(Do) + 'static, task: impl Fn(Task) + 'static) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let this = GetModuleHandleW(None).unwrap_or_default();
@@ -212,10 +222,11 @@ pub fn run(start: impl FnOnce(), act: impl Fn(Do) + 'static, task: impl Fn(Task)
         HUB.store(hub.0 as isize, Ordering::SeqCst);
         let popup = make(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Ask Claude overlay"));
         POPUP.store(popup.0 as isize, Ordering::SeqCst);
-        let scale = scale_of(popup);
+        let scale = 1.0; // the real one is known when it is shown
+        TASKS.with(|t| *t.borrow_mut() = Some(Rc::new(task)));
         let ui = Ui {
             began: Instant::now(), popup: Popup::new(Fonts::new(scale).expect("Windows has DirectWrite"), feel()), popup_on: Surface::new(popup, scale),
-            shown: false, wake: Next::Never, settings: None, settings_wake: Next::Never, drag: None, act: Box::new(act),
+            shown: false, wake: Next::Never, painted: (0.0, 0.0), settings: None, settings_wake: Next::Never, drag: None, act: Box::new(act),
         };
         UI.with(|at| *at.borrow_mut() = Some(ui));
         READERS.with(|r| r.borrow_mut().push((popup, Reader::new(popup, true))));
@@ -231,15 +242,14 @@ pub fn run(start: impl FnOnce(), act: impl Fn(Do) + 'static, task: impl Fn(Task)
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            let Some(quit) = tasks(&task) else { continue };
-            if quit {
-                PostQuitMessage(0);
-                continue;
+            let next = pump();
+            if HEARD.with(|h| !h.borrow().is_empty()) || !QUEUE.lock().unwrap().is_empty() {
+                continue; // Windows called back at the very end
             }
-            match step() {
+            match next {
                 Next::Frame => frame(),
-                Next::At(wait) => { MsgWaitForMultipleObjects(None, false, wait.clamp(1.0, 1e6) as u32, QS_ALLINPUT); }
-                Next::Never => { MsgWaitForMultipleObjects(None, false, u32::MAX, QS_ALLINPUT); }
+                Next::At(wait) => { MsgWaitForMultipleObjectsEx(None, wait.clamp(1.0, 1e6) as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
+                Next::Never => { MsgWaitForMultipleObjectsEx(None, u32::MAX, QS_ALLINPUT, MWMO_INPUTAVAILABLE); }
             }
         }
     }
@@ -255,12 +265,28 @@ fn frame() {
     }
 }
 
-/// Does what other threads asked for. True to quit.
-fn tasks(run: &impl Fn(Task)) -> Option<bool> {
+/// One round of everything. Also called while Windows runs a loop of its own, as for menus.
+fn pump() -> Next {
+    if DEPTH.get() {
+        return Next::Never;
+    }
+    tasks();
+    step()
+}
+
+/// Does what other threads asked for.
+fn tasks() {
+    let Some(run) = TASKS.with(|t| t.borrow().clone()) else { return };
     loop {
-        let Some(task) = QUEUE.lock().unwrap().pop_front() else { return Some(false) };
+        let Some(task) = QUEUE.lock().unwrap().pop_front() else { return };
         match task {
-            Task::Quit => return Some(true),
+            Task::Quit => {
+                unsafe {
+                    let _ = EndMenu();
+                    PostQuitMessage(0);
+                }
+                return;
+            }
             Task::Say(say) => tell(&say),
             Task::Press { popup, id, focus } => {
                 with(|ui| {
@@ -286,7 +312,7 @@ fn tasks(run: &impl Fn(Task)) -> Option<bool> {
             Task::InstallFailed(problem) => in_settings(|s, now| s.install_failed(now, &problem)),
             Task::Checked(reached) => in_settings(|s, now| s.checked(now, reached)),
             Task::OpenSettings => open_settings(),
-            Task::Paused(paused) => tray(NIM_MODIFY, paused),
+            Task::Tray { paused } => tray(NIM_ADD, paused),
             other => run(other),
         }
     }
@@ -323,22 +349,29 @@ fn step() -> Next {
     let mut next = Next::Never;
     for _ in 0..20 {
         let heard: Vec<(HWND, Heard)> = HEARD.with(|h| std::mem::take(&mut *h.borrow_mut()));
-        let quiet = heard.is_empty();
         for (window, what) in heard {
             hear_out(window, what);
             grant_all(); // before the next key: a paste has to land before Enter sends it
         }
         with(|ui| {
             let now = ui.now();
-            if ui.due(ui.wake) || !quiet {
+            // A fast mouse sends far more than a screen can show.
+            if ui.due(ui.wake) && now - ui.painted.0 < LEAST {
+                ui.wake = Next::At(ui.painted.0 + LEAST);
+            } else if ui.due(ui.wake) {
                 ui.wake = ui.popup.tick(now);
                 ui.paint_popup(now);
+                ui.painted.0 = now;
             }
-            if ui.due(ui.settings_wake) || !quiet {
-                if let Some((settings, _)) = &mut ui.settings {
+            if ui.due(ui.settings_wake) && now - ui.painted.1 < LEAST {
+                ui.settings_wake = Next::At(ui.painted.1 + LEAST);
+            } else if ui.due(ui.settings_wake) {
+                ui.settings_wake = Next::Never;
+                if let Some((settings, _)) = ui.settings.as_mut().filter(|(_, on)| !unsafe { IsIconic(on.window) }.as_bool()) {
                     ui.settings_wake = settings.tick(now);
+                    ui.paint_settings(now);
+                    ui.painted.1 = now;
                 }
-                ui.paint_settings(now);
             }
             next = ui.wake.sooner(ui.settings_wake);
         });
@@ -427,9 +460,8 @@ pub fn show_popup(x: i32, y: i32) {
     let window = hwnd(popup_handle());
     unsafe {
         let _ = SetWindowPos(window, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-        let scale = scale_of(window);
         with(|ui| {
-            ui.set_popup_scale(scale);
+            ui.set_popup_scale(crate::win::scale_at(x + 200, y + 40));
             ui.shown = true;
             ui.wake = Next::Frame;
             let now = ui.now();
@@ -444,8 +476,7 @@ pub fn hide_popup() {
     with(|ui| {
         ui.shown = false;
         ui.popup_on.free();
-        let scale = ui.popup_on.scale;
-        ui.popup.fonts.forget(scale);
+        ui.popup.rest();
     });
 }
 
@@ -456,9 +487,12 @@ pub fn is_popup_open() -> bool {
 impl Ui {
     fn set_popup_scale(&mut self, scale: f64) {
         if scale != self.popup_on.scale {
+            POPUP_SCALE.set(scale);
             self.popup_on.scale = scale;
             self.popup_on.free();
-            self.popup.fonts.forget(scale);
+            let now = self.now();
+            self.popup.rescale(scale, now);
+            self.wake = Next::Frame;
         }
     }
 }
@@ -500,16 +534,17 @@ fn open_settings() {
         });
         READERS.with(|r| r.borrow_mut().push((window, Reader::new(window, false))));
         note(window, Heard::Resized);
+        in_settings(|s, now| s.status(now, &crate::app::status()));
         crate::app::settings_opened();
-        // Painted before it is seen.
-        let _ = tasks(&|_| {});
-        step();
+        step(); // painted before it is seen
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
     }
 }
 
 fn close_settings(window: HWND) {
+    in_settings(|s, now| s.input(now, Input::Focus(false))); // choosing keys ends here, so the old ones work again
+    grant_all();
     READERS.with(|r| r.borrow_mut().retain(|(w, _)| *w != window));
     let gone = with(|ui| ui.settings.take());
     drop(gone);
@@ -530,8 +565,9 @@ fn tray(what: NOTIFY_ICON_MESSAGE, paused: bool) {
         for (to, from) in data.szTip.iter_mut().zip(if paused { "Ask Claude (paused)" } else { "Ask Claude" }.encode_utf16()) {
             *to = from;
         }
-        let _ = Shell_NotifyIconW(what, &data);
-        if what == NIM_ADD {
+        // Changed if it is there, added if it isn't: the taskbar can restart, or not be ready yet at sign-in.
+        let there = what == NIM_ADD && Shell_NotifyIconW(NIM_MODIFY, &data).as_bool();
+        if !there && Shell_NotifyIconW(what, &data).as_bool() && what == NIM_ADD {
             data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
         }
@@ -546,7 +582,9 @@ fn tray_menu(x: i32, y: i32) {
         }
         let hub = hwnd(HUB.load(Ordering::SeqCst));
         let _ = SetForegroundWindow(hub); // or the menu wouldn't close when you click elsewhere
+        SetTimer(Some(hub), TICK, 15, None); // questions and answers don't wait for the menu
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, x, y, None, hub, None);
+        let _ = KillTimer(Some(hub), TICK);
         let _ = PostMessageW(Some(hub), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         match picked.0 {
@@ -605,9 +643,7 @@ unsafe extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
                 return LRESULT(0);
             }
-            WM_TIMER => { step(); }
-            WM_ENTERMENULOOP => { SetTimer(Some(window), TICK, 15, None); }
-            WM_EXITMENULOOP => { let _ = KillTimer(Some(window), TICK); }
+            WM_TIMER => { pump(); }
             _ if message == TASKBAR.get() && message != 0 => { crate::app::tray_again(); }
             _ => {}
         },
@@ -657,14 +693,17 @@ unsafe extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM)
             let held = held();
             if with(|ui| ui.settings.as_ref().is_some_and(|(s, on)| on.window == window && s.capturing())).unwrap_or(false) {
                 note(window, Heard::Input(Input::Raw(w.0 as u32, held)));
+                SWALLOW.set(true);
                 return LRESULT(0);
             }
+            SWALLOW.set(false);
             if message == WM_KEYDOWN || w.0 as u16 == VK_BACK.0 {
                 if let Some(key) = key_of(w.0 as u16, held) {
                     note(window, Heard::Input(Input::Key(key, held)));
                 }
             }
         }
+        WM_SYSCHAR if SWALLOW.take() => return LRESULT(0), // or Alt+Space would open the window's menu
         WM_CHAR => {
             let unit = w.0 as u16;
             if (0xD800..0xDC00).contains(&unit) {
@@ -728,7 +767,7 @@ unsafe extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM)
         // Windows runs its own loop while a window is dragged or a menu is open.
         WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => { SetTimer(Some(window), TICK, 15, None); }
         WM_EXITSIZEMOVE | WM_EXITMENULOOP => { let _ = KillTimer(Some(window), TICK); }
-        WM_TIMER => { step(); }
+        WM_TIMER => { pump(); }
         WM_CLOSE => {
             note(window, Heard::Close);
             return LRESULT(0);
@@ -765,12 +804,13 @@ fn place_typing_help(window: HWND) {
 fn hear_out(window: HWND, what: Heard) {
     let popup = window == hwnd(popup_handle());
     match what {
-        Heard::Close if popup => { with(|ui| { let now = ui.now(); ui.popup.hide(now) }); }
+        Heard::Close if popup => { with(|ui| { let now = ui.now(); ui.popup.hide(now); ui.wake = Next::Frame }); }
         Heard::Close => close_settings(window),
         Heard::Scale(scale) => {
-            with(|ui| if popup {
-                ui.set_popup_scale(scale);
-            } else if let Some((s, on)) = &mut ui.settings {
+            if popup {
+                return settle_scale();
+            }
+            with(|ui| if let Some((s, on)) = &mut ui.settings {
                 on.scale = scale;
                 on.free();
                 s.fonts.forget(scale);
@@ -784,6 +824,7 @@ fn hear_out(window: HWND, what: Heard) {
                 let now = ui.now();
                 if let Some((s, on)) = ui.settings.as_mut().filter(|(_, on)| on.window == window && r.right > 0) {
                     s.resize(now, (r.right as f64 / on.scale, r.bottom as f64 / on.scale));
+                    (ui.settings_wake, ui.painted.1) = (Next::Frame, 0.0);
                 }
             });
         }
@@ -793,6 +834,7 @@ fn hear_out(window: HWND, what: Heard) {
             }
             let text = with(|ui| {
                 let now = ui.now();
+                if popup { ui.wake = Next::Frame } else { ui.settings_wake = Next::Frame }
                 let spot = match input { Input::Move { x, y } | Input::Down { x, y, .. } => Some((x, y)), _ => None };
                 if popup {
                     ui.popup.input(now, input);
@@ -814,6 +856,15 @@ fn hear_out(window: HWND, what: Heard) {
     }
 }
 
+/// The popup takes the scale of the screen that shows its top left part. That doesn't depend on the popup's own size,
+/// so it can't flip back and forth between two screens. While it is dragged it keeps the scale it had.
+fn settle_scale() {
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(hwnd(popup_handle()), &mut r) };
+    let scale = crate::win::scale_at(r.left + 200, r.top + 40);
+    with(|ui| if ui.shown && ui.drag.is_none() { ui.set_popup_scale(scale) });
+}
+
 /// Moves the popup while its top edge is held. True if that is what the mouse is doing.
 fn drag(input: &Input) -> bool {
     let Some(Some((from, start))) = with(|ui| ui.drag) else { return false };
@@ -832,6 +883,7 @@ fn drag(input: &Input) -> bool {
         Input::Up { .. } | Input::Cancel => {
             let (x, y) = follow();
             with(|ui| ui.drag = None);
+            settle_scale();
             if (x, y) != (start.x, start.y) {
                 crate::app::moved(x, y);
             }

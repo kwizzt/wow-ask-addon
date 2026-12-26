@@ -598,7 +598,7 @@ impl Settings {
         let moving = self.scroll.moving(now) || self.glow.moving(now) || self.switches.iter().any(|s| s.moving(now));
         self.lay_out(now);
         self.fonts.sweep();
-        if moving || (busy && !self.feel.still) { Next::Frame } else { Next::Never }
+        if moving { Next::Frame } else if busy && !self.feel.still { Next::At(now + 33.0) } else { Next::Never }
     }
 
     pub fn paint(&mut self, c: &mut Canvas, now: f64) {
@@ -791,6 +791,6 @@ mod tests {
         assert_eq!(s.tick(1.0), Next::Never);
         s.feel(Feel { still: false, blink: 0.0 });
         s.claude(2.0, "checking", "");
-        assert_eq!(s.tick(3.0), Next::Frame); // its mark breathes
+        assert_eq!(s.tick(3.0), Next::At(36.0)); // its mark breathes
     }
 }

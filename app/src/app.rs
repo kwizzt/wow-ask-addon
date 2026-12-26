@@ -256,7 +256,7 @@ fn new_chat() {
 
 // ---- the settings window ----
 
-fn status() -> Status {
+pub fn status() -> Status {
     let saved = store::load();
     let paused = chat().paused;
     let around = around();
@@ -271,15 +271,14 @@ fn status_changed() {
     say(Say::Status(Box::new(status())));
 }
 
-/// Called when the settings window was made, to fill it.
+/// Called when the settings window was made: finds out how Claude Code is doing.
 pub fn settings_opened() {
-    status_changed();
     std::thread::spawn(|| post(Task::Claude { state: setup::claude_state().into(), problem: String::new() }));
 }
 
 /// The taskbar was restarted, so the tray icon has to be put back.
 pub fn tray_again() {
-    post(Task::Paused(chat().paused));
+    post(Task::Tray { paused: chat().paused });
 }
 
 fn choose(what: &str, value: Value) {
@@ -287,7 +286,7 @@ fn choose(what: &str, value: Value) {
         ("model" | "effort", Value::String(_)) => store::set(what, value),
         ("paused", Value::Bool(on)) => {
             chat().paused = *on;
-            post(Task::Paused(*on));
+            post(Task::Tray { paused: *on });
         }
         ("startup", Value::Bool(true)) => {
             if let Ok(exe) = std::env::current_exe() {

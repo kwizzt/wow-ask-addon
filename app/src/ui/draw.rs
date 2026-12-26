@@ -147,7 +147,8 @@ pub struct Canvas<'a> {
 
 pub fn over(under: u32, c: [u32; 3], a: u32) -> u32 {
     let left = 255 - a;
-    let part = |v: u32, shift: u32| (v * a + (under >> shift & 255) * left + 127) / 255;
+    // The same as dividing by 255, but much quicker.
+    let part = |v: u32, shift: u32| { let sum = v * a + (under >> shift & 255) * left + 128; (sum + (sum >> 8)) >> 8 };
     part(255, 24) << 24 | part(c[0], 16) << 16 | part(c[1], 8) << 8 | part(c[2], 0)
 }
 
@@ -209,7 +210,13 @@ impl<'a> Canvas<'a> {
                 if a >= 255 {
                     line.fill(0xFF00_0000 | c[0] << 16 | c[1] << 8 | c[2]);
                 } else if a > 0 {
-                    line.iter_mut().for_each(|p| *p = over(*p, c, a));
+                    // Mostly the ground is one colour, and then so is the result.
+                    let first = line[0];
+                    if line.iter().all(|p| *p == first) {
+                        line.fill(over(first, c, a));
+                    } else {
+                        line.iter_mut().for_each(|p| *p = over(*p, c, a));
+                    }
                 }
                 x = until;
             }
@@ -282,7 +289,19 @@ impl<'a> Canvas<'a> {
         let (left, top, right, bottom) = (cast.x as i32, cast.y as i32, cast.right() as i32, cast.bottom() as i32);
         let (inside, strength) = (self.snap(b).grow(-(r * s).ceil() - 1.0), color.a * self.alpha as f32);
         let c = [color.r as u32, color.g as u32, color.b as u32];
+        let middle = (top + size).max(inside.y as i32)..(bottom - size).min(inside.bottom() as i32); // these rows are all alike
+        let mut like: Option<usize> = None;
+        let (from, to) = (left.max(self.clip.0) as usize, right.min(self.clip.2) as usize);
+        let empty = self.clip == (0, 0, self.width, self.height); // nothing is painted yet, so a row can be copied whole
         for y in top.max(self.clip.1)..bottom.min(self.clip.3) {
+            let row = (y * self.width) as usize;
+            if let Some(like) = like.filter(|_| empty && middle.contains(&y)) {
+                self.pixels.copy_within(like + from..like + to, row + from);
+                continue;
+            }
+            if middle.contains(&y) {
+                like = Some(row);
+            }
             let sy = (y - top).min(bottom - 1 - y).min(size - 1);
             let deep = y as f64 >= inside.y && (y as f64) < inside.bottom();
             let mut x = left.max(self.clip.0);
