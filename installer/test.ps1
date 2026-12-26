@@ -47,6 +47,19 @@ Check 'settings are kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus'
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
 Check 'the shortcut opens the new app' ($link.TargetPath -eq $exe)
 
+# From the last released version with a web engine, while that is running.
+Stop-Process -Name ask-claude -Force
+Invoke-WebRequest 'https://github.com/kwizzt/wow-ask-addon/releases/download/v0.9.0/AskClaudeSetup.exe' -OutFile dist\web.exe
+Setup 'dist\web.exe' '/RELAUNCH=1'
+$web = "$env:LOCALAPPDATA\io.github.kwizzt.askclaude"
+Wait-For '0.9.0 runs' { (Running) -and (Test-Path $web) }
+Start-Sleep 6
+Setup 'dist\AskClaudeSetup.exe' '/RELAUNCH=1'
+Wait-For 'it is updated from 0.9.0 and opens' { (Running) -and (Get-Item $exe).Length -lt 3MB }
+Wait-For 'what the web engine kept is gone' { -not (Test-Path $web) }
+Wait-For 'the addon is updated from 0.9.0' { Current }
+Check 'settings are still kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
+
 # Its own update, while it is running.
 Setup 'dist\AskClaudeSetup.exe' '/RELAUNCH=1'
 Wait-For 'it opens again after an update' { Running }
