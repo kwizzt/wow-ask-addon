@@ -769,7 +769,7 @@ local lastLink, lastLinkTime
 
 local function complain(text) UIErrorsFrame:AddMessage(text, 1, 0.1, 0.1) end
 
--- The choices the app accepts. Nothing picked means the app's own settings apply.
+-- The choices the app accepts. Nothing picked means the app's own choice applies.
 local MODELS = {{"haiku", "Haiku"}, {"sonnet", "Sonnet"}, {"opus", "Opus"}}
 local EFFORTS = {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Xhigh"}, {"max", "Max"}}
 
@@ -782,14 +782,16 @@ end
 local function choiceText()
 	local model, effort = nameOf(MODELS, AskClaudeDB.model), nameOf(EFFORTS, AskClaudeDB.effort)
 	if model and effort then return model .. ", " .. effort:lower() end
-	return model or (effort and effort .. " effort") or "App settings"
+	return model or (effort and effort .. " effort") or "App's choice"
 end
 
--- The first line of the block, read by the app and not passed on to Claude.
+-- The first line of the block, read by the app and not passed on to Claude. The time of the
+-- pick lets the app tell a new pick from an old one it has already taken over.
 local function choiceLine()
 	local out = {}
 	if nameOf(MODELS, AskClaudeDB.model) then out[#out + 1] = "model=" .. AskClaudeDB.model end
 	if nameOf(EFFORTS, AskClaudeDB.effort) then out[#out + 1] = "effort=" .. AskClaudeDB.effort end
+	if #out > 0 and AskClaudeDB.picked then out[#out + 1] = "picked=" .. AskClaudeDB.picked end
 	return #out > 0 and ("Options: " .. table.concat(out, " ") .. "\n") or ""
 end
 
@@ -1018,7 +1020,7 @@ local function buildTyping()
 	menu:SetPoint("RIGHT", button, "LEFT", -8, 0)
 	menu:SetSelectionText(choiceText)
 	menu:SetupMenu(function(_, root)
-		root:CreateRadio("Use the app's settings", function()
+		root:CreateRadio("Use the app's choice", function()
 			return not (AskClaudeDB.model or AskClaudeDB.effort)
 		end, function() AskClaudeDB.model, AskClaudeDB.effort = nil, nil end)
 		for _, group in ipairs({{"Model", "model", MODELS}, {"Thinking effort", "effort", EFFORTS}}) do
@@ -1027,7 +1029,7 @@ local function buildTyping()
 			root:CreateTitle(title)
 			for _, choice in ipairs(list) do
 				root:CreateRadio(choice[2], function(v) return AskClaudeDB[key] == v end,
-					function(v) AskClaudeDB[key] = v end, choice[1])
+					function(v) AskClaudeDB[key], AskClaudeDB.picked = v, time() end, choice[1])
 			end
 		end
 		local sets = equipmentSets()

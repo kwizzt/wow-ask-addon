@@ -20,7 +20,8 @@ function setWindow(height) {
 function fit() {
   const fixed = panel.offsetHeight - scroll.offsetHeight;
   const above = first ? first.offsetTop : 0; // older questions stay out of sight: scroll up for them
-  const height = Math.min(Math.ceil(fixed + turns.offsetHeight - above), room);
+  const least = menuOpen() ? $('menu').offsetTop + $('menu').offsetHeight + 12 : 0;
+  const height = Math.min(Math.max(Math.ceil(fixed + turns.offsetHeight - above), least), room);
   const needed = height + TOP + BOTTOM;
   clearTimeout(shrinkTimer);
   if (needed > windowHeight) setWindow(Math.ceil(needed / 80) * 80);      // grow ahead, in steps
@@ -50,6 +51,7 @@ function hide() {
   if (!open) return;
   open = over = false;                     // no mouseleave comes once the window is gone
   stopCounting();
+  openMenu(false);
   panel.classList.remove('open');
   text.blur();
   invoke('closing');
@@ -70,6 +72,59 @@ function linger() {                        // an answer nobody touches goes away
   bar.classList.add('counting');
   hideTimer = setTimeout(hide, LINGER);
 }
+
+/* ---- model and effort ---- */
+const CHOICES = { model: ['haiku', 'sonnet', 'opus'], effort: ['low', 'medium', 'high', 'xhigh', 'max'] };
+let picked = { model: 'sonnet', effort: 'medium' }, answeredWith = null; // what is chosen now, and what the last question used
+const nice = (word) => word[0].toUpperCase() + word.slice(1);
+const both = (p) => nice(p.model) + ', ' + p.effort;
+
+function menuOpen() { return !$('menu').inert; }
+function openMenu(on) {
+  if (on === menuOpen()) return;
+  $('menu').inert = !on;
+  $('pick').setAttribute('aria-expanded', on);
+  if (open) fit();
+}
+function drawPick() {
+  $('pick-name').textContent = both(picked);
+  for (const id in CHOICES) {
+    for (const b of $(id).children) {
+      const on = b.dataset.value === picked[id];
+      b.setAttribute('aria-checked', on);
+      b.tabIndex = on ? 0 : -1;
+    }
+  }
+  const changed = answeredWith && both(answeredWith) !== both(picked);
+  $('menu-note').textContent = !answeredWith ? 'Used for your next question'
+    : changed ? 'Used from your next question on' : (busy ? 'This question uses ' : 'This answer used ') + both(answeredWith);
+  $('again').hidden = !changed || busy;
+}
+async function pick(what, value) {
+  picked[what] = value;
+  drawPick();
+  try { await invoke('choose', { what, value }); } catch { /* the next look at the settings puts it right */ }
+}
+async function readPick() {
+  const s = await invoke('status');
+  if (s) picked = { model: s.model, effort: s.effort };
+  drawPick();
+}
+for (const id in CHOICES) {
+  for (const value of CHOICES[id]) {
+    const b = add('button', '', nice(value), $(id));
+    b.type = 'button';
+    b.dataset.value = value;
+    b.setAttribute('role', 'radio');
+    b.addEventListener('click', () => pick(id, value));
+  }
+  $(id).addEventListener('keydown', (e) => {
+    const at = CHOICES[id].indexOf(picked[id]) + ({ ArrowRight: 1, ArrowLeft: -1 }[e.key] || 0);
+    if (CHOICES[id][at] && CHOICES[id][at] !== picked[id]) { pick(id, CHOICES[id][at]); $(id).children[at].focus(); }
+  });
+}
+$('pick').addEventListener('click', () => openMenu(!menuOpen()));
+$('again').addEventListener('click', () => { openMenu(false); invoke('again'); });
 
 /* ---- messages ---- */
 function add(tag, className, words, parent) {
@@ -93,12 +148,19 @@ function setBusy(on, words) {
   busy = on;
   panel.classList.toggle('busy', on);
   title.textContent = words || (on ? 'Thinking' : 'Ask Claude');
+  panel.classList.remove('notice');
+  drawPick();
 }
-function question({ text: asked, item, fresh }) {
+function question({ text: asked, item, fresh, again, model, effort }) {
   if (turn) {                              // the next one can start before the last has finished flowing
     turn.shown = turn.full.length;
     draw(turn);
   }
+  if (again && turns.lastElementChild) {   // the new answer takes the old one's place
+    if (first === turns.lastElementChild) first = null;
+    turns.lastElementChild.remove();
+  }
+  if (model) answeredWith = { model, effort };
   const box = add('section', 'turn', undefined, turns);
   if (item) {
     const head = add('div', item.quest ? 'item quest' : 'item', undefined, box);
@@ -196,14 +258,22 @@ listen('room', (e) => { room = e.payload; });
 listen('show', (e) => show(e.payload));
 listen('hide', hide);
 listen('question', (e) => question(e.payload));
-listen('searching', () => { if (turn) { turn.full = ''; title.textContent = 'Searching the web'; } });
+listen('searching', () => { if (turn) { turn.full = ''; title.textContent = 'Searching'; } });
 listen('partial', (e) => write(e.payload, false, false));
 listen('answer', (e) => write(e.payload.text, true, e.payload.failed));
 listen('newer', (e) => { $('newer').hidden = !e.payload; });
 listen('notice', (e) => {
   title.textContent = e.payload;
-  setTimeout(() => { if (title.textContent === e.payload) title.textContent = busy ? 'Thinking' : 'Ask Claude'; }, 5000);
+  panel.classList.add('notice');           // makes room for the longer words
+  setTimeout(() => {
+    if (title.textContent !== e.payload) return;
+    title.textContent = busy ? 'Thinking' : 'Ask Claude';
+    panel.classList.remove('notice');
+  }, 5000);
 });
+
+listen('status', readPick);
+readPick();
 
 /* ---- what you do ---- */
 $('ask').addEventListener('submit', async (e) => {
@@ -211,6 +281,7 @@ $('ask').addEventListener('submit', async (e) => {
   const words = text.value.trim();
   if (!words || busy) return;
   use();
+  openMenu(false);
   if (await invoke('typed', { text: words })) text.value = '';
 });
 $('close').addEventListener('click', hide);
@@ -219,6 +290,8 @@ $('new').addEventListener('click', () => {
   invoke('new_chat');
   turn = first = null;
   turns.replaceChildren();
+  answeredWith = null;
+  openMenu(false);
   setBusy(false);
   text.placeholder = 'Ask a question';
   use();
@@ -229,8 +302,9 @@ panel.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#close, #newer')) return;
   if (!used || !document.hasFocus()) invoke('engage');
   use();
+  if (!e.target.closest('#menu, #pick')) openMenu(false);
 });
 panel.addEventListener('mouseenter', () => { over = true; stopCounting(); });
 panel.addEventListener('mouseleave', () => { over = false; linger(); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') menuOpen() ? openMenu(false) : hide(); });
 addEventListener('contextmenu', (e) => e.preventDefault());

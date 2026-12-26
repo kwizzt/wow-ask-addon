@@ -10,8 +10,11 @@
   <header data-tauri-drag-region>
     <span id="dot"></span>
     <span id="title" role="status">Ask Claude</span>
-    <button id="newer" type="button" hidden>Update</button>
-    <button id="new" type="button">New chat</button>
+    <button id="pick" type="button" aria-haspopup="true" aria-expanded="false"><span id="pick-name"></span>
+      <svg width="10" height="7" viewBox="0 0 10 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1 1.500 5 5.500 9 1.500"/></svg></button>
+    <button id="newer" type="button" aria-label="Update" title="A new version is ready" hidden>
+      <svg width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 1v8M2.500 6 6 9.500 9.500 6M1 13h10"/></svg></button>
+    <button id="new" type="button" title="New chat">New chat</button>
     <button id="close" type="button" aria-label="Close">
       <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.500 1.500l9 9M10.500 1.500l-9 9"/></svg>
     </button>
@@ -22,6 +25,11 @@
     <button id="send">Send</button>
   </form>
   <div id="bar"></div>
+  <div id="menu" inert>
+    <b id="model-name">Model</b><div class="choices" id="model" role="radiogroup" aria-labelledby="model-name"></div>
+    <b id="effort-name">Thinking effort</b><div class="choices" id="effort" role="radiogroup" aria-labelledby="effort-name"></div>
+    <div id="menu-end"><span id="menu-note"></span><button id="again" type="button" hidden>Ask again</button></div>
+  </div>
 </main>
 <script src="app.js"></script>
 </body>

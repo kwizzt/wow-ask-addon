@@ -1,5 +1,11 @@
 # Changes
 
+## 0.11.0
+
+- Pick the model and thinking effort at the top of the popup.
+- Ask again: after switching, get a new answer to the same question.
+- The newest model or effort you pick wins, whether in the popup, the settings or the game.
+
 ## 0.10.0
 
 - Your key now works on links people post in chat, on quests in your quest log and tracker (Questie's too), and in a quest giver's window.

@@ -33,8 +33,17 @@ struct Chat {
     used: bool, // clicked or summoned: stays until closed, and may be moved
     spot: Option<(i32, i32)>,
     paused: bool,
+    last: Option<Asked>, // for asking again with another model
 }
 type Shared = Mutex<Chat>;
+
+#[derive(Clone)]
+struct Asked {
+    shown: String,
+    item: Option<Item>,
+    body: String,
+    fresh: bool, // from the game: starts its own view in the popup
+}
 
 /// What the settings window shows besides the settings themselves.
 #[derive(Default)]
@@ -46,7 +55,7 @@ struct Around {
 }
 type SharedAround = Mutex<Around>;
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Default)]
 struct Item {
     name: String,
     note: String,
@@ -168,27 +177,43 @@ fn from_game(app: &AppHandle, text: &str) {
 
 /// Starts on a question from the game.
 fn begin(app: &AppHandle, id: String, body: &str) {
-    let (model, effort, body) = protocol::split_options(body);
+    let (model, effort, rest) = protocol::split_options(body);
+    adopt(app, &body[..body.len() - rest.len()], model, effort);
+    let body = rest;
     let details = protocol::character(body);
     if !details.is_empty() {
         app.state::<Shared>().lock().unwrap().details = details.to_string();
     }
     let item = protocol::linked_item(body).map(|(name, note)| Item { name, note, quest: false })
         .or_else(|| protocol::linked_quest(body).map(|(name, note)| Item { name, note, quest: true }));
-    start(app, id, true, protocol::shown_question(body), item, body.to_string(), model, effort);
+    start(app, id, Asked { shown: protocol::shown_question(body), item, body: body.to_string(), fresh: true }, false);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn start(app: &AppHandle, id: String, fresh: bool, shown: String, item: Option<Item>, body: String, model: Option<String>, effort: Option<String>) {
-    let saved = store::load();
-    let (model, effort) = (model.unwrap_or(saved.model), effort.unwrap_or(saved.effort));
+/// The newest choice wins. The game sends its choice with every question, so it only counts when it is a new pick.
+fn adopt(app: &AppHandle, line: &str, model: Option<String>, effort: Option<String>) {
+    if line.is_empty() || store::game_choice() == line {
+        return;
+    }
+    store::set("game", json!(line));
+    for (key, value) in [("model", model), ("effort", effort)] {
+        if let Some(value) = value {
+            store::set(key, json!(value));
+        }
+    }
+    let _ = app.emit("status", ());
+}
+
+fn start(app: &AppHandle, id: String, asked: Asked, again: bool) {
+    let store::Settings { model, effort, .. } = store::load();
+    let Asked { shown, item, body, fresh } = asked.clone();
     let shared = app.state::<Shared>();
     let (history, round) = {
         let mut chat = shared.lock().unwrap();
         chat.asking = Some(id.clone());
+        chat.last = Some(asked);
         (chat.history.clone(), chat.round)
     };
-    let _ = app.emit("question", json!({ "text": shown, "item": item, "fresh": fresh }));
+    let _ = app.emit("question", json!({ "text": shown, "item": item, "fresh": fresh, "again": again, "model": model, "effort": effort }));
     let app = app.clone();
     std::thread::spawn(move || {
         let current = |app: &AppHandle| app.state::<Shared>().lock().unwrap().round == round;
@@ -239,9 +264,31 @@ fn typed(app: AppHandle, text: String) -> bool {
             body += &format!("\n\nMy character, as of my last question from the game:\n{}", chat.details);
         }
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    start(&app, format!("typed{now}"), false, text.trim().to_string(), None, body, None, None);
+    start(&app, new_id(), Asked { shown: text.trim().to_string(), item: None, body, fresh: false }, false);
     true
+}
+
+fn new_id() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("typed{now}")
+}
+
+/// Asks the last question once more, as if its first answer had never been given.
+#[tauri::command]
+fn again(app: AppHandle) {
+    let last = {
+        let shared = app.state::<Shared>();
+        let mut chat = shared.lock().unwrap();
+        if chat.asking.is_some() {
+            return;
+        }
+        let Some(last) = chat.last.clone() else { return };
+        if chat.history.last().is_some_and(|(question, _)| *question == last.body) {
+            chat.history.pop();
+        }
+        last
+    };
+    start(&app, new_id(), last, true);
 }
 
 #[tauri::command]
@@ -294,6 +341,7 @@ fn new_chat(app: AppHandle) {
     chat.history.clear();
     chat.asking = None;
     chat.next = None;
+    chat.last = None;
     chat.round += 1;
 }
 
@@ -334,8 +382,14 @@ fn status(app: AppHandle) -> Value {
 #[tauri::command(async)]
 fn choose(app: AppHandle, what: String, value: Value) -> Result<(), String> {
     match (what.as_str(), &value) {
-        ("model", Value::String(v)) if protocol::MODELS.contains(&v.as_str()) => store::set("model", value),
-        ("effort", Value::String(v)) if protocol::EFFORTS.contains(&v.as_str()) => store::set("effort", value),
+        ("model", Value::String(v)) if protocol::MODELS.contains(&v.as_str()) => {
+            store::set("model", value);
+            let _ = app.emit("status", ());
+        }
+        ("effort", Value::String(v)) if protocol::EFFORTS.contains(&v.as_str()) => {
+            store::set("effort", value);
+            let _ = app.emit("status", ());
+        }
         ("paused", Value::Bool(on)) => {
             app.state::<Shared>().lock().unwrap().paused = *on;
             tray_words(&app);
@@ -478,7 +532,7 @@ pub fn run() {
         .manage(Shared::new(Chat { spot: store::load().spot, ..Default::default() }))
         .manage(SharedAround::default())
         .invoke_handler(tauri::generate_handler![
-            typed, resize, engage, closing, faded, new_chat, status, choose, claude_state, install_claude, sign_in,
+            typed, again, resize, engage, closing, faded, new_chat, status, choose, claude_state, install_claude, sign_in,
             test_claude, choose_wow, try_popup, settings, check_update, install_update
         ])
         .setup(move |app| {

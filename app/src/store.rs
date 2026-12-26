@@ -44,6 +44,11 @@ pub fn load() -> Settings {
     from(&read_file())
 }
 
+/// The last pick taken over from the game's own menu.
+pub fn game_choice() -> Value {
+    read_file()["game"].clone()
+}
+
 /// Changes one thing and leaves the rest of the file as it was.
 pub fn set(key: &str, value: Value) {
     let mut v = read_file();
