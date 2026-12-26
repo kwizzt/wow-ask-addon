@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "What the popup and the settings window may do",
+  "windows": ["overlay", "settings"],
+  "permissions": ["core:event:default", "core:window:allow-start-dragging"]
+}

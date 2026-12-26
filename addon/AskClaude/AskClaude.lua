@@ -59,80 +59,6 @@ local function wrap(id, body)
 end
 
 ---------------------------------------------------------------------------
--- The code on screen: black and white squares in the top left corner, shown
--- for a moment so the app can read a question without copy and paste.
--- Row 1 is a header, the other rows are data, 8 squares to a byte.
----------------------------------------------------------------------------
-local COLS, ROWS, CELL = 96, 72, 4 -- CELL is in real screen pixels
-local PAGE = COLS / 8 * (ROWS - 1)
-local PAGE_TIME = 0.12
-local code, cells
-
-local function two(n) return string.char(math.floor(n / 256) % 256, n % 256) end
-
-local function codePages(text)
-	local pages, total = {}, math.ceil(#text / PAGE)
-	for i = 1, total do
-		local data = text:sub((i - 1) * PAGE + 1, i * PAGE)
-		local info = two(AskClaudeDB.count or 0) .. string.char(i, total) .. two(#data)
-		pages[i] = "\165\090WA" .. info .. two(sum(info .. data)) .. data
-	end
-	return pages
-end
-
-local function drawPage(page)
-	for i = 1, COLS * ROWS / 8 do
-		local byte = page:byte(i) or 0
-		for bit = 8, 1, -1 do
-			cells[(i - 1) * 8 + bit]:SetShown(byte % 2 == 1)
-			byte = math.floor(byte / 2)
-		end
-	end
-end
-
-local function buildCode()
-	code = CreateFrame("Frame", nil, UIParent)
-	code:Hide()
-	code:SetFrameStrata("TOOLTIP")
-	code:SetIgnoreParentScale(true)
-	code:SetIgnoreParentAlpha(true)
-	code:SetPoint("TOPLEFT")
-	code:SetSize(COLS * CELL, ROWS * CELL)
-	local back = code:CreateTexture(nil, "BACKGROUND")
-	back:SetAllPoints()
-	back:SetColorTexture(0, 0, 0)
-	cells = {}
-	for row = 0, ROWS - 1 do
-		for col = 0, COLS - 1 do
-			local cell = code:CreateTexture(nil, "ARTWORK")
-			cell:SetColorTexture(1, 1, 1)
-			cell:SetSize(CELL, CELL)
-			cell:SetPoint("TOPLEFT", col * CELL, -row * CELL)
-			cells[#cells + 1] = cell
-		end
-	end
-end
-
--- Returns false if the text is too long to show.
-local function showCode(text)
-	local pages = codePages(text)
-	if #pages > 40 then return false end
-	if not code then buildCode() end
-	local _, height = GetPhysicalScreenSize()
-	code:SetScale(768 / height) -- one unit is now one real pixel
-	local step, last, elapsed = 1, #pages * (#pages > 8 and 2 or 3), 0
-	drawPage(pages[1])
-	code:SetScript("OnUpdate", function(self, passed)
-		elapsed = elapsed + passed
-		if elapsed < PAGE_TIME then return end
-		elapsed, step = 0, step + 1
-		if step > last then self:Hide() else drawPage(pages[(step - 1) % #pages + 1]) end
-	end)
-	code:Show()
-	return true
-end
-
----------------------------------------------------------------------------
 -- Game information
 ---------------------------------------------------------------------------
 local function tooltipText(link)
@@ -639,13 +565,11 @@ local GOLD, WHITE, SOFT = {1, 0.82, 0}, {1, 1, 1}, {0.75, 0.72, 0.65}
 local GREEN, YELLOW = {0.25, 1, 0.25}, {1, 0.9, 0.3}
 local BOOK = "Interface\\Icons\\INV_Misc_Book_09"
 local ASK_HINT = "Type a question. Shift+click or Ctrl+click an item to link it."
-local SENT_HINT = "If no answer opened, press Send to copy your last question instead."
 
 local frame, typing, box, scroll, hint -- the box and its typing side
 local copying, copyBox, itemIcon, itemEdge, itemName, asked, checkCard, checkHead, checkText, press, bigText
 local payload = ""
 local fromTyping = false -- whether Esc goes back to a typed question
-local unanswered -- the last question sent by code on screen, in case the app missed it
 local lastLink, lastLinkTime
 
 local function complain(text) UIErrorsFrame:AddMessage(text, 1, 0.1, 0.1) end
@@ -699,8 +623,6 @@ local function headline(question)
 end
 
 local function refreshHint()
-	local missed = unanswered and GetTime() - unanswered.time < 120
-	hint:SetText(missed and SENT_HINT or ASK_HINT)
 	hint:SetShown(box:GetText() == "")
 end
 
@@ -756,14 +678,7 @@ local function ask(question, typed)
 	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
 	quickCheck = nil
 	payload = wrap(newID(), choiceLine() .. buildBody(question, typed))
-	hovered, unanswered = nil, nil
-	if AskClaudeDB.screen and showCode(payload) then
-		unanswered = {question = question, payload = payload, verdict = quickCheck, time = GetTime()}
-		if quickCheck then DEFAULT_CHAT_FRAME:AddMessage("Ask Claude quick check: " .. quickCheck, 1, 0.82, 0) end
-		box:SetText("")
-		frame:Hide()
-		return
-	end
+	hovered = nil
 	showCopy(question, quickCheck, typed)
 end
 
@@ -771,10 +686,6 @@ local function send()
 	local question = box:GetText()
 	if trim(plain(question)) ~= "" then
 		ask(question, true)
-	elseif unanswered then
-		payload = unanswered.payload
-		showCopy(unanswered.question, unanswered.verdict, false)
-		unanswered = nil
 	else
 		complain("Type a question first.")
 	end
@@ -853,6 +764,7 @@ local function buildTyping()
 	hint:SetPoint("TOPLEFT", 12, -11)
 	hint:SetPoint("TOPRIGHT", -12, -11)
 	hint:SetJustifyH("LEFT")
+	hint:SetText(ASK_HINT)
 
 	box:SetScript("OnCursorChanged", function(_, _, y, _, height)
 		local top, seen = scroll:GetVerticalScroll(), scroll:GetHeight()
@@ -915,10 +827,6 @@ local function buildTyping()
 				AskClaudeDB.sets[set.name] = not compared
 			end)
 		end
-		root:CreateDivider()
-		root:CreateTitle("Sending")
-		root:CreateCheckbox("Send without copying (test)", function() return AskClaudeDB.screen end,
-			function() AskClaudeDB.screen = not AskClaudeDB.screen end)
 	end)
 end
 
@@ -1058,7 +966,7 @@ loader:SetScript("OnEvent", function(self, _, name)
 	if name ~= "AskClaude" then return end
 	self:UnregisterEvent("ADDON_LOADED")
 	AskClaudeDB = AskClaudeDB or {}
-	AskClaudeDB.pos = nil -- where the old, bigger window was
+	AskClaudeDB.pos, AskClaudeDB.screen = nil, nil -- from older versions
 	-- Give Questie time to finish its own startup first.
 	C_Timer.After(15, buildQuestIndex)
 	-- Shift+click. Either name may be the one the game uses.

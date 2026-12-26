@@ -1,38 +1,67 @@
-# Installs, runs, updates and removes the real thing on a clean Windows machine.
+# On a clean Windows machine: installs the last Python version, updates it to this one the way that
+# app does, uses it with a stand-in game, updates again, and removes it.
 $ErrorActionPreference = 'Stop'
 function Check($name, $ok) { if ($ok) { "ok    $name" } else { throw "FAILED: $name" } }
+function Wait-For($name, [scriptblock]$test, $seconds = 60) {
+    for ($i = 0; $i -lt $seconds * 4; $i++) { if (& $test) { "ok    $name"; return }; Start-Sleep -Milliseconds 250 }
+    throw "FAILED: $name"
+}
+function Setup($file, $options) {
+    $p = Start-Process $file "/VERYSILENT /SUPPRESSMSGBOXES /LOG=dist\setup.log $options" -PassThru
+    if (-not $p.WaitForExit(240000)) { throw 'Setup did not finish.' }
+    Check "setup exit code ($file)" ($p.ExitCode -eq 0)
+}
 $app = "$env:LOCALAPPDATA\AskClaude"
+$exe = "$app\ask-claude.exe"
 $addon = 'C:\World of Warcraft\_forever_\Interface\AddOns\AskClaude'
+$version = ([regex]'(?m)^version = "([0-9.]+)"').Match((Get-Content app\Cargo.toml -Raw)).Groups[1].Value
 New-Item -ItemType Directory -Force 'C:\World of Warcraft\_forever_\Interface\AddOns' | Out-Null
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ask Claude.lnk'
+function Running { @(Get-Process ask-claude -ErrorAction SilentlyContinue).Count -gt 0 }
+function Current { (Test-Path "$addon\AskClaude.toc") -and ((Get-Content "$addon\AskClaude.toc" -Raw) -match "## Version: $([regex]::Escape($version))") }
 
-$p = Start-Process dist\AskClaudeSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /LOG=dist\setup.log' -PassThru
-if (-not $p.WaitForExit(240000)) { throw 'Setup did not finish.' }
-Check 'setup exit code' ($p.ExitCode -eq 0)
-Check 'app copied' ((Test-Path "$app\ask_claude.py") -and (Test-Path "$app\lib\customtkinter") -and (Test-Path "$app\icon.ico"))
-Check 'addon copied' ((Test-Path "$addon\AskClaude.toc") -and (Test-Path "$addon\Bindings.xml"))
-Check 'shortcut made' (Test-Path $desktop)
+# From the Python version, pressing Install there.
+Invoke-WebRequest 'https://github.com/kwizzt/wow-ask-addon/releases/download/v0.8.0/AskClaudeSetup.exe' -OutFile dist\old.exe
+Setup 'dist\old.exe'
+Check 'the older app is there' ((Test-Path "$app\ask_claude.py") -and (Test-Path "$app\python\python.exe") -and -not (Current))
+'{"model": "opus", "effort": "low", "theme": "Dark", "keys": [6, 32]}' | Set-Content "$app\settings.json" -Encoding ascii
+@'
+import os, subprocess, sys
+folder = os.path.join(os.environ["LOCALAPPDATA"], "AskClaude")
+sys.path.insert(0, folder)
+import ask_claude as a
+def fetch(url, limit):
+    data = open(r"dist\AskClaude.zip", "rb").read()
+    assert len(data) <= limit
+    return data
+a.fetch = fetch
+a.install_update({"url": "", "digest": None})
+subprocess.Popen([sys.executable, os.path.join(folder, "ask_claude.py")])
+'@ | Set-Content dist\press-install.py -Encoding ascii
+& "$app\python\python.exe" dist\press-install.py
+Check 'the older app installs the new one' ($LASTEXITCODE -eq 0)
+Wait-For 'the new app opens' { Running }
+Wait-For 'the older files are gone' { -not ((Test-Path "$app\python") -or (Test-Path "$app\ask_claude.py") -or (Test-Path "$app\lib") -or (Test-Path "$app\setup")) }
+Wait-For 'the addon is updated' { Current }
+Check 'settings are kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
-Check 'shortcut uses the included Python' ($link.TargetPath -eq "$app\python\pythonw.exe")
-Check 'included Python is signed' ((Get-AuthenticodeSignature "$app\python\pythonw.exe").Status -eq 'Valid')
+Check 'the shortcut opens the new app' ($link.TargetPath -eq $exe)
 
-$p = Start-Process $link.TargetPath $link.Arguments -PassThru
-Start-Sleep 8
-$p.Refresh()
-Check 'app window opens' (-not $p.HasExited -and $p.MainWindowTitle -like 'Ask Claude *')
-Stop-Process $p
-
-& "$app\python\python.exe" installer\test_app.py "$app"
-Check 'app checks' ($LASTEXITCODE -eq 0)
-
-$p = Start-Process "$app\python\pythonw.exe" "`"$app\setup\install.py`"" -PassThru -Wait
-Check 'running setup again' ($p.ExitCode -eq 0)
-
-$p = Start-Process "$app\python\pythonw.exe" "`"$PWD\install.py`"" -PassThru -Wait
-Check 'updating from a download' ($p.ExitCode -eq 0)
-
-$p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -PassThru -Wait
+# Its own update, while it is running.
+Setup 'dist\AskClaudeSetup.exe' '/RELAUNCH=1'
+Wait-For 'it opens again after an update' { Running }
 Start-Sleep 5
-Check 'addon removed' (-not (Test-Path $addon))
-Check 'shortcut removed' (-not (Test-Path $desktop))
-Check 'app removed' ((-not (Test-Path "$app\ask_claude.py")) -and (-not (Test-Path "$app\lib")))
+Stop-Process -Name ask-claude -Force
+Start-Sleep 2
+
+python app\test\windows.py $exe
+Check 'app checks' ($LASTEXITCODE -eq 0)
+Start-Sleep 2
+
+Start-Process $exe '--hidden'
+Start-Sleep 5
+Check 'running before removing' (Running)
+$p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -PassThru -Wait
+Wait-For 'addon removed' { -not (Test-Path $addon) }
+Wait-For 'shortcut removed' { -not (Test-Path $desktop) }
+Wait-For 'app removed' { -not (Test-Path $exe) }

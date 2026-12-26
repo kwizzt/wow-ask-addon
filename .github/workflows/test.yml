@@ -1,7 +1,7 @@
 name: Test
 on:
   push:
-    branches: [main]
+    branches: [main, rust]
 permissions:
   contents: read
 jobs:
@@ -9,21 +9,37 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY" .
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
           sudo apt-get install -y -q lua5.1 && luac5.1 -p addon/AskClaude/AskClaude.lua
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
-      - run: git clone --depth 1 "https://github.com/$env:GITHUB_REPOSITORY" .
+      - run: git clone --depth 1 --branch "$env:GITHUB_REF_NAME" "https://github.com/$env:GITHUB_REPOSITORY" .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-
       - run: ./installer/build.ps1
+      - uses: actions/cache/save@v4
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-${{ hashFiles('app/Cargo.lock') }}
       - run: ./installer/test.ps1
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: window
-          path: dist/*.png
+          name: AskClaudeSetup
+          path: dist/AskClaudeSetup.exe
       - if: failure()
         run: Get-Content dist\setup.log -Tail 60 -ErrorAction SilentlyContinue

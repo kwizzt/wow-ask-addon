@@ -1,0 +1,73 @@
+//! Your settings, kept in the same file the older app used.
+use crate::protocol::{EFFORTS, MODELS};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+pub fn folder() -> PathBuf {
+    let base = std::env::var_os(if cfg!(windows) { "LOCALAPPDATA" } else { "HOME" });
+    base.map(PathBuf::from).unwrap_or_default().join("AskClaude")
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Settings {
+    pub model: String,
+    pub effort: String,
+    pub keys: (u32, u32), // held keys (1 Alt, 2 Ctrl, 4 Shift) and the key itself
+    pub spot: Option<(i32, i32)>,
+}
+
+/// Needs Ctrl or Alt, unless it is a function key.
+pub fn usable(keys: (u32, u32)) -> bool {
+    keys.0 <= 7 && (8..=254).contains(&keys.1) && (keys.0 & 3 != 0 || (0x70..=0x87).contains(&keys.1))
+}
+
+fn read_file() -> Value {
+    let v: Value = std::fs::read(folder().join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if v.is_object() { v } else { json!({}) }
+}
+
+fn from(v: &Value) -> Settings {
+    let pick = |key: &str, allowed: &[&str], usual: &str| {
+        v[key].as_str().filter(|s| allowed.contains(s)).unwrap_or(usual).to_string()
+    };
+    let pair = |key: &str| Some((v[key][0].as_i64()?, v[key][1].as_i64()?));
+    let keys = pair("keys").and_then(|(a, b)| Some((u32::try_from(a).ok()?, u32::try_from(b).ok()?)));
+    Settings {
+        model: pick("model", &MODELS, "sonnet"),
+        effort: pick("effort", &EFFORTS, "medium"),
+        keys: keys.filter(|k| usable(*k)).unwrap_or((6, 0x20)), // Ctrl+Shift+Space
+        spot: pair("spot").and_then(|(x, y)| Some((i32::try_from(x).ok()?, i32::try_from(y).ok()?))),
+    }
+}
+
+pub fn load() -> Settings {
+    from(&read_file())
+}
+
+/// Changes one thing and leaves the rest of the file as it was.
+pub fn set(key: &str, value: Value) {
+    let mut v = read_file();
+    v[key] = value;
+    let path = folder().join("settings.json");
+    let _ = std::fs::create_dir_all(folder());
+    // Write beside it first, so a crash can't leave half a file.
+    let beside = path.with_extension("new");
+    if std::fs::write(&beside, v.to_string()).is_ok() {
+        let _ = std::fs::rename(beside, path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_what_makes_no_sense() {
+        let usual = from(&json!({}));
+        assert_eq!((usual.model.as_str(), usual.effort.as_str(), usual.keys, usual.spot), ("sonnet", "medium", (6, 0x20), None));
+        assert_eq!(from(&json!({"model": "evil", "effort": 3, "keys": [4, 65], "spot": "x"})), usual);
+        assert_eq!(from(&json!({"keys": [-1, 65], "spot": [1]})), usual);
+        let mine = from(&json!({"model": "opus", "effort": "max", "keys": [0, 0x78], "spot": [-900, 40], "theme": "Dark"}));
+        assert_eq!((mine.model.as_str(), mine.keys, mine.spot), ("opus", (0, 0x78), Some((-900, 40))));
+    }
+}

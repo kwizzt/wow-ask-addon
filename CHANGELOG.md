@@ -1,5 +1,14 @@
 # Changes
 
+## 0.9.0
+
+- A new app, rebuilt from scratch. The popup grows and fades smoothly, answers appear as Claude writes them, and it uses almost no processor time while you play.
+- The app now lives by the clock. Click its icon for settings, setup and updates. Chatting happens in the popup.
+- It puts the addon into WoW and keeps it up to date by itself.
+- A question you copy while Claude is busy is answered next, instead of being dropped.
+- The popup remembers where you put it, and the app can start with Windows.
+- Gone: the light theme, and the Watch the game test.
+
 ## 0.8.1
 
 - Fixed: the copied text no longer covers "Press Ctrl+C to ask" in the game.

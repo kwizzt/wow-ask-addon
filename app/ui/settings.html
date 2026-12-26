@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ask Claude</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<main>
+  <header><h1>Ask Claude</h1><span id="version"></span></header>
+
+  <section id="update" class="card tinted" hidden>
+    <div class="row"><div><b id="update-name"></b><p id="update-notes"></p></div><button id="install-update" class="go">Install</button></div>
+  </section>
+
+  <section class="card" aria-label="Setup">
+    <div class="row"><i id="claude-mark"></i><div><b>Claude</b><p id="claude-note" role="status">Checking...</p></div><button id="claude-go" hidden></button></div>
+    <div class="row"><i id="addon-mark"></i><div><b>WoW addon</b><p id="addon-note" role="status">Looking for WoW...</p></div><button id="addon-go" hidden>Choose folder</button></div>
+  </section>
+
+  <section class="card">
+    <div class="pick"><b id="model-name">Model</b><div class="bar" id="model" role="radiogroup" aria-labelledby="model-name"></div></div>
+    <div class="pick"><b id="effort-name">Thinking effort</b><div class="bar" id="effort" role="radiogroup" aria-labelledby="effort-name"></div>
+      <p>Higher is slower and uses more of your plan. A choice in the game's box comes first.</p></div>
+  </section>
+
+  <section class="card">
+    <div class="row"><div><b>Shortcut</b><p id="keys-note"></p></div><button id="keys"></button></div>
+    <div class="row"><div><b>Popup</b><p>Drag its top edge to move it</p></div><button id="spot" hidden>Reset place</button><button id="try">Show it</button></div>
+  </section>
+
+  <section class="card">
+    <label class="row"><div><b>Pause</b><p>Stops reading what you copy</p></div><input type="checkbox" id="paused" role="switch"></label>
+    <label class="row"><div><b>Start with Windows</b><p>Waits by the clock until you ask something</p></div><input type="checkbox" id="startup" role="switch"></label>
+  </section>
+
+  <footer><button id="check" class="quiet">Check for updates</button><span id="check-note" role="status"></span>
+    <p>You can close this window. Ask Claude stays by the clock. Unofficial: not made or approved by Anthropic or Blizzard.</p></footer>
+</main>
+<script src="settings.js"></script>
+</body>
+</html>

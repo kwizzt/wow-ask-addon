@@ -12,35 +12,42 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=force
+RestartApplications=no
 OutputDir=..\dist
 OutputBaseFilename=AskClaudeSetup
-Compression=lzma2
+Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\app\icon.ico
-UninstallDisplayIcon={app}\setup\app\icon.ico
+SetupIconFile=..\app\icons\icon.ico
+UninstallDisplayIcon={app}\ask-claude.exe
 UninstallDisplayName=Ask Claude (unofficial)
 
 [Messages]
-WelcomeLabel2=This adds the Ask Claude addon to World of Warcraft: Forever and installs its companion app.%n%nBlizzard has not approved the companion app. While it is open and not paused, it checks the text you copy for the addon's marker and ignores everything else.%n%nClose Ask Claude and World of Warcraft first.
+WelcomeLabel2=This installs Ask Claude, which answers questions from World of Warcraft: Forever, and adds its addon to the game.%n%nBlizzard has not approved this app. While it is open and not paused, it checks the text you copy for the addon's marker and ignores everything else.
 
 [Files]
-Source: "..\dist\python\*"; DestDir: "{app}\python"; Flags: recursesubdirs ignoreversion
-Source: "..\addon\*"; DestDir: "{app}\setup\addon"; Flags: recursesubdirs ignoreversion
-Source: "..\app\*"; DestDir: "{app}\setup\app"; Excludes: "__pycache__"; Flags: recursesubdirs ignoreversion
-Source: "..\install.py"; DestDir: "{app}\setup"; Flags: ignoreversion
+Source: "..\app\target\release\ask-claude.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Ask Claude"; Filename: "{app}\ask-claude.exe"
+Name: "{autodesktop}\Ask Claude"; Filename: "{app}\ask-claude.exe"
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\setup\install.py"" --window"; StatusMsg: "Adding the addon to World of Warcraft..."
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\ask_claude.py"""; Description: "Open Ask Claude"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\ask-claude.exe"; Description: "Open Ask Claude"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\ask-claude.exe"; Parameters: "--hidden"; Flags: nowait; Check: Relaunch
 
 [UninstallRun]
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\setup\install.py"" --remove"; RunOnceId: "RemoveAddon"
+Filename: "{app}\ask-claude.exe"; Parameters: "--remove"; RunOnceId: "RemoveAddon"
 
 [UninstallDelete]
-Type: files; Name: "{app}\ask_claude.py"
 Type: files; Name: "{app}\settings.json"
 Type: files; Name: "{app}\wow-folder.txt"
-Type: filesandordirs; Name: "{app}\python"
-Type: filesandordirs; Name: "{app}\setup"
+Type: filesandordirs; Name: "{localappdata}\io.github.kwizzt.askclaude"
 Type: dirifempty; Name: "{app}"
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

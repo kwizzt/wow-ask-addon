@@ -7,6 +7,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -18,23 +19,31 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check version and code
         run: |
-          V="$(sed -n 's/^VERSION = "\([0-9.]*\)"$/\1/p' app/ask_claude.py)"
+          V="$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' app/Cargo.toml | head -1)"
           test -n "$V"
           grep -qx "## Version: $V" addon/AskClaude/AskClaude.toc
           grep -qx "## $V" CHANGELOG.md
+          grep -q "\"version\": \"$V\"" app/tauri.conf.json
           echo "V=$V" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Build and test the installer
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            app/target
+          key: app-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-
+      - name: Build and test
         shell: pwsh
         run: |
           ./installer/build.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./installer/test.ps1
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git archive --prefix=AskClaude/ -o AskClaude.zip HEAD addon app install.py README.txt
           awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
-          gh release create "v$V" dist/AskClaudeSetup.exe AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt
+          gh release create "v$V" dist/AskClaudeSetup.exe dist/AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt
