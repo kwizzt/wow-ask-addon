@@ -2,9 +2,10 @@
 //! It knows nothing about windows, so tests can drive it with a clock of their own.
 use super::anim::{Anim, IN, IN_OUT, LINEAR, OUT, SETTLE};
 use super::answer::{self, Kind, Row};
-use super::draw::{rect, rgb, Canvas, Color, Rect};
+use super::draw::{place, rect, rgb, Canvas, Color, Paint, Rect};
 use super::field::{word_at, Field, Wish};
-use super::text::{style, Fonts, Style, Text, BODY, CHOSEN, SMALL, STRONG};
+use super::text::{Fonts, Style, Text};
+use super::theme::{self, Room};
 use super::view::*;
 use super::{Do, Feel, Say};
 use std::rc::Rc;
@@ -19,12 +20,13 @@ const Y: f64 = TOP + 1.0;
 const INNER: f64 = PANEL - 2.0;
 const HEAD: f64 = 46.0;
 const FIXED: f64 = 110.0; // the panel without the chat: edges, header, field and bar
-const MENU: Rect = rect(X + 11.0, Y + 48.0, 388.0, 212.6);
 const TRACK: f64 = 8.0;
 const FADE: f64 = 180.0;
 const GROW: f64 = 280.0;
 const LINGER: f64 = 20000.0;
 const FRAME: f64 = 1000.0 / 60.0;
+const NAME: &str = "Sagestone";
+const BESIDE: f64 = 18.0; // from a verdict's drawing to its words
 
 #[derive(Clone, Debug, Default)]
 pub struct Item {
@@ -58,6 +60,7 @@ enum What {
     Line,
     Bubble(Rc<Text>, f64),
     Text(Rc<Text>, Color),
+    Mark(Rc<Text>, Color, &'static str), // with a drawing in front
     Words(Rc<Text>, Color),
 }
 
@@ -126,7 +129,7 @@ pub struct Popup {
     chosen: Option<(Place, Place)>,
     caret: Rect,
     menu_nodes: Vec<Node>,
-    ground: ([u64; 6], Vec<u32>), // the empty panel as last painted, and what it was painted for
+    ground: ([u64; 7], Vec<u32>), // the empty panel as last painted, and what it was painted for
 }
 
 impl Popup {
@@ -134,7 +137,7 @@ impl Popup {
         let mut popup = Popup {
             fonts, out: Vec::new(), nodes: Vec::new(), feel, room: 560.0, open: false, used: false, busy: false, over: false, focused: false,
             long: false, slide: Anim::still(24.0), fade: Anim::still(0.0), height: Anim::still(112.0), scroll: Anim::still(0.0), stick: true,
-            turns: Vec::new(), placed: Vec::new(), count: 0, writing: false, first: None, title: "Ask Claude".into(), notice: None, newer: false,
+            turns: Vec::new(), placed: Vec::new(), count: 0, writing: false, first: None, title: NAME.into(), notice: None, newer: false,
             empty: true, model: "sonnet".into(), effort: "medium".into(), answered_with: None, menu: Anim::still(0.0), faded_at: None,
             counting: None, dimmed: Anim::still(1.0), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(), hint: None,
             press: Press::Nothing, chosen: None, caret: Rect::default(), menu_nodes: Vec::new(), ground: Default::default(),
@@ -159,6 +162,17 @@ impl Popup {
         self.fonts.forget(self.fonts.scale);
         self.ground = Default::default();
         self.place_turns();
+    }
+
+    /// The room the theme's frame needs beyond the usual margins.
+    pub fn frame_room(&self) -> Room {
+        self.fonts.theme.room
+    }
+
+    /// Where the model and effort are picked.
+    fn menu_box(&self) -> Rect {
+        let line = self.fonts.theme.strong.line;
+        rect(X + 11.0, Y + 48.0, 388.0, 2.0 * (line + 56.0) + 60.0)
     }
 
     fn time(&self, time: f64) -> f64 {
@@ -193,7 +207,16 @@ impl Popup {
                 self.title = words.clone();
                 self.notice = Some(now + 5000.0);
             }
-            Say::Status(s) => (self.model, self.effort) = (s.model.clone(), s.effort.clone()),
+            Say::Status(s) => {
+                (self.model, self.effort) = (s.model.clone(), s.effort.clone());
+                let theme = theme::named(s.theme);
+                if theme != self.fonts.theme {
+                    self.fonts.dress(theme);
+                    self.ground = Default::default();
+                    self.fit(now);
+                    self.height.jump(self.height.target());
+                }
+            }
             Say::Sent => self.field.clear(),
         }
         self.lay_out(now);
@@ -248,7 +271,7 @@ impl Popup {
 
     fn set_busy(&mut self, on: bool, now: f64) {
         self.busy = on;
-        self.title = if on { "Thinking" } else { "Ask Claude" }.into();
+        self.title = if on { "Thinking" } else { NAME }.into();
         self.notice = None;
         let time = self.time(120.0);
         self.dimmed.go(if on { 0.5 } else { 1.0 }, now, time, OUT);
@@ -363,28 +386,32 @@ impl Popup {
 
     fn place_turn(&mut self, i: usize) -> (Vec<Piece>, f64) {
         let (width, fonts, t) = (self.content(), &mut self.fonts, &self.turns[i]);
+        let look = fonts.theme;
+        let line = look.rule.0 + if look.rule.2.is_some() { 1.0 } else { 0.0 };
         let (mut all, mut y) = (Vec::new(), 0.0);
         let text = |text, color| What::Text(text, color);
         if i > 0 {
             all.push(Piece { x: 0.0, y, kind: What::Line, row: None });
-            y += 11.0;
+            y += 10.0 + line;
+        } else if look.marks {
+            y += 8.0; // under the line below the title
         }
         if let Some(item) = &t.item {
-            let name = fonts.text(&item.name, style(17.0, true), Some(width - 32.0));
+            let name = fonts.text(&item.name, look.item, Some(width - 32.0));
             let at = y;
             y += name.height;
-            all.push(Piece { x: 16.0, y: at, kind: text(name, if item.quest { rgb(0xFFD36B) } else { rgb(0x7DB8FF) }), row: None });
+            all.push(Piece { x: 16.0, y: at, kind: text(name, if item.quest { look.quest_ink } else { look.item_ink }), row: None });
             if !item.note.is_empty() {
-                let note = fonts.text(&item.note, Style { line: BODY.line, ..SMALL }, Some(width - 32.0));
+                let note = fonts.text(&item.note, Style { line: look.body.line, ..look.small }, Some(width - 32.0));
                 let at = y;
                 y += note.height;
-                all.push(Piece { x: 16.0, y: at, kind: text(note, SOFT), row: None });
+                all.push(Piece { x: 16.0, y: at, kind: text(note, look.soft), row: None });
             }
             y += 10.0;
         }
         if let Some(asked) = &t.asked {
-            let words = fonts.text(asked, BODY, Some(264.0));
-            let wide = if words.height > BODY.line * 1.5 { 290.0 } else { words.width + 26.0 };
+            let words = fonts.text(asked, look.body, Some(264.0));
+            let wide = if words.height > look.body.line * 1.5 { 290.0 } else { words.width + 26.0 };
             let height = words.height + 16.0;
             all.push(Piece { x: width - 16.0 - wide, y, kind: What::Bubble(words, wide), row: None });
             y += height + 10.0;
@@ -392,36 +419,38 @@ impl Popup {
         for (n, (row, _)) in t.rows.iter().enumerate() {
             let side = if row.kind.is_some() { 100.0 } else { 84.0 };
             all.push(Piece { x: 0.0, y, kind: What::Line, row: Some(n) });
-            let name = fonts.text(&row.name, STRONG, Some(side - 8.0));
+            let name = fonts.text(&row.name, look.strong, Some(side - 8.0));
             let mut left = name.height;
-            all.push(Piece { x: 16.0, y: y + 11.0, kind: text(name, INK), row: Some(n) });
+            all.push(Piece { x: 16.0, y: y + 10.0 + line, kind: text(name, look.name_ink), row: Some(n) });
             if let Some(kind) = row.kind {
-                let mark = fonts.text(kind.words(), Style { bold: true, ..SMALL }, Some(side - 8.0));
+                let words = if look.marks { kind.words().split_once(' ').map_or("", |(_, words)| words) } else { kind.words() };
+                let size = if look.marks { Style { bold: true, ..look.button() } } else { Style { bold: true, ..look.small } };
+                let mark = fonts.text(words, Style { line: size.line.max(look.small.line), ..size }, Some(side - 8.0));
                 let color = match kind {
-                    Kind::Upgrade | Kind::Keep => rgb(0x6FD3BF),
-                    Kind::Skip => BAD,
-                    Kind::Sidegrade => SOFT,
+                    Kind::Upgrade | Kind::Keep => look.up,
+                    Kind::Skip => look.bad,
+                    Kind::Sidegrade => look.soft,
                 };
-                let at = y + 11.0 + left;
+                let at = y + 10.0 + line + left;
                 left += mark.height;
-                all.push(Piece { x: 16.0, y: at, kind: text(mark, color), row: Some(n) });
+                all.push(Piece { x: 16.0, y: at, kind: if look.marks { What::Mark(mark, color, kind.drawing()) } else { text(mark, color) }, row: Some(n) });
             }
-            let words = fonts.text(&row.words, BODY, Some(width - 32.0 - side));
+            let words = fonts.text(&row.words, look.body, Some(width - 32.0 - side));
             let tall = left.max(if row.words.is_empty() { 0.0 } else { words.height });
-            all.push(Piece { x: 16.0 + side, y: y + 11.0, kind: text(words, INK), row: Some(n) });
-            y += tall + 21.0;
+            all.push(Piece { x: 16.0 + side, y: y + 10.0 + line, kind: text(words, look.ink), row: Some(n) });
+            y += tall + 20.0 + line;
         }
         if !t.rest.is_empty() {
             if t.rows.is_empty() {
                 y += 2.0;
             } else {
                 all.push(Piece { x: 0.0, y, kind: What::Line, row: None });
-                y += 10.0;
+                y += 9.0 + line;
             }
-            let words = fonts.text(&t.rest, BODY, Some(width - 32.0));
+            let words = fonts.text(&t.rest, look.body, Some(width - 32.0));
             let at = y;
             y += words.height + 8.0;
-            all.push(Piece { x: 16.0, y: at, kind: What::Words(words, if t.failed { BAD } else { INK }), row: None });
+            all.push(Piece { x: 16.0, y: at, kind: What::Words(words, if t.failed { look.bad } else { look.ink }), row: None });
         }
         (all, y + 4.0)
     }
@@ -452,7 +481,7 @@ impl Popup {
     fn fit(&mut self, now: f64) {
         self.place_turns();
         let above = self.first_top().unwrap_or(0.0); // older questions stay out of sight: scroll up for them
-        let least = if self.menu_open() { 273.0 } else { 0.0 };
+        let least = if self.menu_open() { (self.menu_box().h + 60.4).ceil() } else { 0.0 };
         let height = (FIXED + self.total().round() - above).ceil().max(least).min(self.room);
         let long = height == self.room;
         if long != self.long {
@@ -502,7 +531,8 @@ impl Popup {
     }
 
     pub fn size(&self, now: f64) -> (f64, f64) {
-        (WIDTH, self.height.at(now).ceil() + TOP + BELOW)
+        let room = self.frame_room();
+        (WIDTH + 2.0 * room.side, self.height.at(now).ceil() + TOP + BELOW + room.top + room.below)
     }
 
     /// How opaque the whole popup is.
@@ -531,14 +561,14 @@ impl Popup {
         let middle = Y + HEAD / 2.0;
         // From the right.
         let close = rect(X + INNER - 40.0, middle - 16.0, 34.0, 32.0);
-        let wide = if self.newer { 32.0 } else { self.fonts.text("New chat", BODY, None).width + 16.0 };
+        let wide = if self.newer { 32.0 } else { self.fonts.text("New chat", self.fonts.theme.button(), None).width + 16.0 };
         let new = rect(close.x - wide, middle - 16.0, wide, 32.0);
         let newer = rect(new.x - 32.0, middle - 16.0, 32.0, 32.0);
         let end = if self.newer { newer.x } else { new.x };
         nodes.push(Node::new(Id::Title, Role::Told, rect(X + 33.0, middle - 10.0, (end - X - 33.0).max(0.0), 20.0), self.title.clone()));
         if self.notice.is_none() {
             let words = self.pick_words();
-            let wide = self.fonts.text(&words, SMALL, None).width + 33.0;
+            let wide = self.fonts.text(&words, self.fonts.theme.pick(), None).width + 33.0;
             nodes.push(Node::new(Id::Pick, Role::Button, rect(X + INNER / 2.0 - wide / 2.0, middle - 14.0, wide, 28.0), words).on(self.menu_open()));
         }
         if self.newer {
@@ -552,7 +582,7 @@ impl Popup {
             for (n, piece) in placed.pieces.iter().enumerate() {
                 let (text, id, role) = match &piece.kind {
                     What::Line => continue,
-                    What::Bubble(text, _) | What::Text(text, _) => (text, Id::Said(i, n), Role::Words),
+                    What::Bubble(text, _) | What::Text(text, _) | What::Mark(text, ..) => (text, Id::Said(i, n), Role::Words),
                     What::Words(text, _) => (text, Id::Words(i), Role::Told),
                 };
                 let wide = if role == Role::Told { self.content() - 32.0 } else { text.width };
@@ -579,20 +609,21 @@ impl Popup {
     }
 
     fn lay_out_menu(&mut self) -> Vec<Node> {
-        let (x, y, wide) = (MENU.x + 14.0, MENU.y + 13.0, MENU.w - 28.0);
+        let menu = self.menu_box();
+        let (x, y, wide, line) = (menu.x + 14.0, menu.y + 13.0, menu.w - 28.0, self.fonts.theme.strong.line);
         let row = |y: f64| rect(x + 3.0, y + 3.0, wide - 6.0, 32.0);
         let mut nodes = Vec::new();
-        for (i, b) in share(row(y + 26.3), MODELS.len(), 3.0).enumerate() {
+        for (i, b) in share(row(y + line + 6.0), MODELS.len(), 3.0).enumerate() {
             nodes.push(Node::new(Id::Model(i), Role::Choice, b, nice(MODELS[i])).on(MODELS[i] == self.model));
         }
-        for (i, b) in share(row(y + 102.6), EFFORTS.len(), 3.0).enumerate() {
+        for (i, b) in share(row(y + 2.0 * line + 62.0), EFFORTS.len(), 3.0).enumerate() {
             nodes.push(Node::new(Id::Effort(i), Role::Choice, b, nice(EFFORTS[i])).on(EFFORTS[i] == self.effort));
         }
         let (note, changed) = self.note();
-        nodes.push(Node::new(Id::Note, Role::Words, rect(x, y + 152.6, wide, 34.0), note));
+        nodes.push(Node::new(Id::Note, Role::Words, rect(x, y + 2.0 * line + 112.0, wide, 34.0), note));
         if changed && !self.busy {
-            let button = self.fonts.text("Ask again", STRONG, None).width + 26.0;
-            nodes.push(Node::new(Id::Again, Role::Button, rect(x + wide - button, y + 152.6, button, 34.0), "Ask again"));
+            let button = self.fonts.text("Ask again", self.fonts.theme.strong, None).width + 26.0;
+            nodes.push(Node::new(Id::Again, Role::Button, rect(x + wide - button, y + 2.0 * line + 112.0, button, 34.0), "Ask again"));
         }
         nodes
     }
@@ -649,7 +680,7 @@ impl Popup {
     }
 
     fn hit(&self, x: f64, y: f64) -> Option<&Node> {
-        let over_menu = self.menu_open() && MENU.has(x, y);
+        let over_menu = self.menu_open() && self.menu_box().has(x, y);
         let in_menu = |id: Id| matches!(id, Id::Model(_) | Id::Effort(_) | Id::Again | Id::Note);
         self.nodes.iter().rev().find(|n| n.area.has(x, y) && in_menu(n.id) == over_menu && n.role != Role::Words && n.id != Id::Title)
     }
@@ -764,7 +795,7 @@ impl Popup {
                 self.out.push(Do::Engage);
             }
             self.using();
-            if id != Some(Id::Pick) && !(self.menu_open() && MENU.has(x, y)) {
+            if id != Some(Id::Pick) && !(self.menu_open() && self.menu_box().has(x, y)) {
                 self.open_menu(false, now);
             }
         }
@@ -978,12 +1009,13 @@ impl Popup {
     fn paint_hint(&mut self, c: &mut Canvas, now: f64) {
         let Some(id) = self.glow.hot().filter(|_| self.hint.is_some_and(|at| now >= at) && self.press == Press::Nothing) else { return };
         let (Some(words), Some((b, _))) = (self.hint_words(id), self.node(id)) else { return };
-        let text = self.fonts.text(words, SMALL, None);
+        let t = self.fonts.theme;
+        let text = self.fonts.text(words, t.small, None);
         let wide = text.width + 18.0;
         let area = rect((b.x + b.w / 2.0 - wide / 2.0).min(X + INNER - 6.0 - wide), b.bottom() + 4.0, wide, 27.0);
-        c.fill(area, 7.0, rgb(0x3A3643));
-        c.border(area, 7.0, 1.0, EDGE);
-        self.fonts.draw(c, &text, area.x + 9.0, area.y + (27.0 - text.height) / 2.0, INK);
+        c.fill(area, 7.0, t.bubble);
+        c.border(area, 7.0, 1.0, t.edge);
+        self.fonts.draw(c, &text, area.x + 9.0, area.y + (27.0 - text.height) / 2.0, t.ink);
     }
 
     // ---- time ----
@@ -998,7 +1030,7 @@ impl Popup {
             self.hide(now);
         }
         if self.notice.is_some_and(|until| now >= until) {
-            self.title = if self.busy { "Thinking" } else { "Ask Claude" }.into();
+            self.title = if self.busy { "Thinking" } else { NAME }.into();
             self.notice = None;
         }
         self.flowing(now);
@@ -1035,29 +1067,39 @@ impl Popup {
     }
 
     pub fn paint(&mut self, c: &mut Canvas, now: f64) {
-        c.dx = self.slide.at(now);
+        let (t, slide) = (self.fonts.theme, self.slide.at(now));
+        (c.dx, c.dy) = (t.room.side, t.room.top);
         let panel = self.panel(now);
         // The panel itself takes the most work and rarely changes, so it is kept.
-        let key = [c.width as u64, c.height as u64, c.scale.to_bits(), c.dx.to_bits(), panel.h.to_bits(), c.pixels[0] as u64];
+        let empty = c.pixels[0];
+        let key = [c.width as u64, c.height as u64, c.scale.to_bits(), panel.h.to_bits(), empty as u64, t.key.as_ptr() as u64, t.room.side.to_bits()];
         if self.ground.0 == key && self.ground.1.len() == c.pixels.len() {
             c.pixels.copy_from_slice(&self.ground.1);
         } else {
-            c.shadow(panel, 16.0, 8.0, 22.0, rgb(0).fade(0.45));
-            c.fill(panel, 16.0, rgb(0x18161C).fade(0.96));
-            c.border(panel, 16.0, 1.0, rgb(0x4A4652));
-            // Kept once it is the same twice, not while it grows or slides.
+            (t.frame)(c, panel);
+            // Kept once it is the same twice, not while it grows.
             self.ground.1.clear();
             if self.ground.0 == key {
                 self.ground.1.extend_from_slice(c.pixels);
             }
             self.ground.0 = key;
         }
+        let right = ((slide * c.scale).round() as usize).min(c.width as usize);
+        if right > 0 {
+            for row in c.pixels.chunks_exact_mut(c.width as usize) {
+                row.copy_within(..c.width as usize - right, right);
+                row[..right].fill(empty);
+            }
+        }
+        c.dx += slide;
         self.paint_chat(c, now);
         self.paint_head(c, now);
         self.paint_field(c, now);
         if let Some(since) = self.counting {
             let left = 1.0 - ((now - since) / LINGER).clamp(0.0, 1.0);
-            c.clipped_round(panel.grow(-1.0), 15.0, |c| c.fill(rect(X, panel.bottom() - 3.0, INNER * left, 2.0), 0.0, GO));
+            let (inset, up) = t.bar;
+            let line = rect(X + inset, panel.bottom() - up, (INNER - 2.0 * inset) * left, 2.0);
+            if inset > 0.0 { c.fill(line, 1.0, t.go) } else { c.clipped_round(panel.grow(-1.0), 15.0, |c| c.fill(line, 0.0, t.go)) }
         }
         self.paint_menu(c, now);
         self.paint_hint(c, now);
@@ -1065,10 +1107,10 @@ impl Popup {
             let shown = self.focus.and_then(|id| self.nodes.iter().find(|n| n.id == id && n.role != Role::Field));
             if let Some(n) = shown {
                 let inner = panel.grow(-1.0);
-                c.clipped(inner, |c| ring(c, n.area, 9.0, 1.0));
+                c.clipped(inner, |c| ring(c, n.area, if n.role == Role::Choice { t.on.round(9.0) } else { t.plain.round(9.0) }, 1.0, t.ring));
             }
         }
-        c.dx = 0.0;
+        (c.dx, c.dy) = (0.0, 0.0);
     }
 
     fn node(&self, id: Id) -> Option<(Rect, String)> {
@@ -1076,25 +1118,25 @@ impl Popup {
     }
 
     fn paint_head(&mut self, c: &mut Canvas, now: f64) {
-        let middle = Y + HEAD / 2.0;
-        let (mut size, mut strength) = (4.0, 1.0);
+        let (t, middle) = (self.fonts.theme, Y + HEAD / 2.0);
+        let (mut size, mut strength) = (1.0, 1.0);
         if self.busy && !self.feel.still {
             let part = (now / 1000.0).rem_euclid(1.0) * 2.0;
             let k = IN_OUT.at(if part < 1.0 { part } else { 2.0 - part });
-            size = 4.0 * (1.0 - 0.3 * k);
+            size = 1.0 - 0.3 * k;
             strength = 1.0 - 0.65 * k;
         }
-        c.dot(X + 20.0, middle, size, GO.fade(strength));
+        (t.mark)(c, X + 20.0, middle, size, strength);
         if let Some((b, words)) = self.node(Id::Title) {
-            let text = self.fonts.short(&words, STRONG, b.w);
-            self.fonts.draw(c, &text, b.x, middle - text.height / 2.0, INK);
+            let text = self.fonts.short(&words, t.title, b.w);
+            self.fonts.draw(c, &text, b.x, middle - text.height / 2.0, t.title_ink);
         }
         if let Some((b, words)) = self.node(Id::Pick) {
             let turned = SETTLE.at(self.menu.at(now));
             let lit = self.glow.at(Id::Pick, now).max(self.menu.at(now).min(1.0));
-            let color = SOFT.mix(INK, lit);
-            c.fill(b, 9.0, OVER.fade(lit));
-            let text = self.fonts.text(&words, SMALL, None);
+            let color = t.quiet.mix(t.loud, lit);
+            c.fill(b, t.on.round(9.0).min(9.0), t.over.fade(lit));
+            let text = self.fonts.text(&words, t.pick(), None);
             self.fonts.draw(c, &text, b.x + 8.0, b.y + (b.h - text.height) / 2.0, color);
             let (cx, cy, angle) = (b.right() - 13.0, b.y + b.h / 2.0, turned * std::f64::consts::PI);
             let turn = |x: f64, y: f64| (cx + x * angle.cos() - y * angle.sin(), cy + x * angle.sin() + y * angle.cos());
@@ -1102,23 +1144,23 @@ impl Popup {
         }
         if let Some((b, _)) = self.node(Id::Newer) {
             let lit = self.glow.at(Id::Newer, now);
-            c.fill(b, 9.0, rgb(0x24433D).mix(rgb(0x2F574F), lit));
+            c.fill(b, t.on.round(9.0).min(9.0), t.newer[0].mix(t.newer[2], lit));
             let (x, y) = (b.x + 10.0, b.y + 9.0);
             c.strokes(&[&[(x + 6.0, y + 1.0), (x + 6.0, y + 9.0)], &[(x + 2.5, y + 6.0), (x + 6.0, y + 9.5), (x + 9.5, y + 6.0)],
-                        &[(x + 1.0, y + 13.0), (x + 11.0, y + 13.0)]], 1.8, rgb(0x8FD9CA).mix(rgb(0xD5F3EC), lit));
+                        &[(x + 1.0, y + 13.0), (x + 11.0, y + 13.0)]], 1.8, t.newer[1].mix(t.newer[3], lit));
         }
         if let Some((b, _)) = self.node(Id::New) {
             let lit = self.glow.at(Id::New, now);
-            c.fill(b, 9.0, OVER.fade(lit));
-            let look = if self.newer { Style { size: 21.0, bold: false, line: 21.0 } } else { BODY };
+            c.fill(b, t.on.round(9.0).min(9.0), t.over.fade(lit));
+            let look = if self.newer { Style { size: 21.0, line: 21.0, ..t.body } } else { t.button() };
             let text = self.fonts.text(if self.newer { "+" } else { "New chat" }, look, None);
-            centered(c, &mut self.fonts, &text, b, SOFT.mix(INK, lit));
+            centered(c, &mut self.fonts, &text, b, t.quiet.mix(t.loud, lit));
         }
         if let Some((b, _)) = self.node(Id::Close) {
             let lit = self.glow.at(Id::Close, now);
-            c.fill(b, 9.0, OVER.fade(lit));
+            c.fill(b, t.on.round(9.0).min(9.0), t.over.fade(lit));
             let (x, y) = (b.x + 11.0, b.y + 10.0);
-            c.strokes(&[&[(x + 1.5, y + 1.5), (x + 10.5, y + 10.5)], &[(x + 10.5, y + 1.5), (x + 1.5, y + 10.5)]], 1.6, SOFT.mix(INK, lit));
+            c.strokes(&[&[(x + 1.5, y + 1.5), (x + 10.5, y + 10.5)], &[(x + 10.5, y + 1.5), (x + 1.5, y + 10.5)]], 1.6, t.quiet.mix(t.loud, lit));
         }
     }
 
@@ -1127,7 +1169,8 @@ impl Popup {
         let still = self.feel.still;
         let rise = |born: f64, time: f64| if still { 1.0 } else { SETTLE.at(((now - born) / time).clamp(0.0, 1.0)) };
         let chosen: Vec<(usize, usize)> = (0..self.turns.len()).map(|i| self.chosen_in(i, usize::MAX)).collect();
-        let (fonts, turns, placed) = (&mut self.fonts, &self.turns, &self.placed);
+        let t = self.fonts.theme;
+        let (look, fonts, turns, placed) = (t, &mut self.fonts, &self.turns, &self.placed);
         c.clipped(view, |c| {
             for (i, (t, p)) in turns.iter().zip(placed).enumerate() {
                 let top = view.y + p.top - scroll;
@@ -1142,15 +1185,19 @@ impl Popup {
                     c.dy += 6.0 * (2.0 - whole - part);
                     let (x, y) = (view.x + piece.x, top + piece.y);
                     match &piece.kind {
-                        What::Line => c.fill(rect(x, y, wide, 1.0), 0.0, LINE),
+                        What::Line => rule(c, look, x, y, wide),
                         What::Bubble(text, w) => {
-                            c.fill(rect(x, y, *w, text.height + 16.0), 13.0, rgb(0x3A3643));
-                            fonts.draw(c, text, x + 13.0, y + 8.0, INK);
+                            c.fill(rect(x, y, *w, text.height + 16.0), look.field.round(13.0).max(6.0).min(13.0), look.bubble);
+                            fonts.draw(c, text, x + 13.0, y + 8.0, look.ink);
                         }
                         What::Text(text, color) => fonts.draw(c, text, x, y, *color),
+                        What::Mark(text, color, drawing) => {
+                            c.draw_line(drawing, place(x, y + text.height / 2.0 - 6.0, 1.0), 1.9, *color);
+                            fonts.draw(c, text, x + BESIDE, y, *color);
+                        }
                         What::Words(text, color) => {
                             for b in text.boxes(chosen[i].0, chosen[i].1.min(text.length)) {
-                                c.fill(rect(x + b.x, y + b.y, b.w, b.h), 0.0, CHOSEN);
+                                c.fill(rect(x + b.x, y + b.y, b.w, b.h), 0.0, look.chosen[0]);
                             }
                             fonts.draw(c, text, x, y, *color);
                         }
@@ -1160,26 +1207,26 @@ impl Popup {
             }
         });
         if let Some(thumb) = self.thumb(now) {
-            c.fill(thumb.grow(-2.0), 2.0, EDGE);
+            c.fill(thumb.grow(-2.0), 2.0, t.edge);
         }
     }
 
     fn paint_field(&mut self, c: &mut Canvas, now: f64) {
         let b = self.field_box(now);
         let focused = self.focused && self.focus == Some(Id::Text);
-        c.fill(b, 10.0, rgb(0x27252B));
-        c.border(b, 10.0, 1.0, EDGE);
+        let t = self.fonts.theme;
+        t.field.draw(c, b, 10.0, 0.0);
         let hint = if self.empty { "Ask a question" } else { "Ask a follow-up" };
         let inner = rect(b.x + 13.0, b.y + 1.0, b.w - 26.0, b.h - 2.0);
-        self.caret = self.field.paint(c, &mut self.fonts, inner, hint, rgb(0xA6A1AF), focused, now, self.feel.blink);
+        self.caret = self.field.paint(c, &mut self.fonts, inner, hint, focused, now, self.feel.blink);
         if focused {
-            ring(c, b, 10.0, 1.0);
+            ring(c, b, t.field.round(10.0), 1.0, t.ring);
         }
         let (alpha, send) = (c.alpha, rect(b.right() + 8.0, b.y, 62.0, 38.0));
         c.alpha *= self.dimmed.at(now);
-        c.fill(send, 10.0, GO.mix(GO_OVER, self.glow.at(Id::Send, now)));
-        let text = self.fonts.text("Send", STRONG, None);
-        centered(c, &mut self.fonts, &text, send, ON_GO);
+        t.main.draw(c, send, 10.0, self.glow.at(Id::Send, now));
+        let text = self.fonts.text("Send", t.strong, None);
+        centered(c, &mut self.fonts, &text, send, t.on_main);
         c.alpha = alpha;
     }
 
@@ -1192,28 +1239,29 @@ impl Popup {
         c.alpha *= OUT.at((at / 0.78).min(1.0));
         c.dy -= 6.0 * (1.0 - SETTLE.at(at));
         let inner = self.panel(now).grow(-1.0);
-        let b = MENU;
+        let (t, b) = (self.fonts.theme, self.menu_box());
         let (x, y) = (b.x + 14.0, b.y + 13.0);
         let nodes = &self.menu_nodes;
         let (note, _) = self.note();
         let (fonts, glow) = (&mut self.fonts, &self.glow);
         c.clipped(inner, |c| {
-            c.shadow(b, 13.0, 8.0, 20.0, rgb(0).fade(0.45));
-            c.fill(b, 13.0, rgb(0x2A2830));
-            c.border(b, 13.0, 1.0, EDGE);
-            for (words, at) in [("Model", y), ("Thinking effort", y + 76.3)] {
-                let text = fonts.text(words, STRONG, None);
-                fonts.draw(c, &text, x, at, INK);
-                c.fill(rect(x, at + 26.3, b.w - 28.0, 38.0), 10.0, rgb(0x18161C));
+            c.shadow(b, t.menu.round(13.0), 8.0, 20.0, rgb(0).fade(0.45));
+            t.menu.draw(c, b, 13.0, 0.0);
+            let line = t.strong.line;
+            for (words, at) in [("Model", y), ("Thinking effort", y + line + 56.0)] {
+                let text = fonts.text(words, t.strong, None);
+                fonts.draw(c, &text, x, at, t.name_ink);
+                t.trough.draw(c, rect(x, at + line + 6.0, b.w - 28.0, 38.0), 10.0, 0.0);
             }
             let options: Vec<Node> = nodes.iter().filter(|n| n.role == Role::Choice).cloned().collect();
-            choices(c, fonts, &options, glow, now, 9.0, rgb(0x2A2830), BODY);
-            let text = fonts.text(&note, SMALL, None);
-            fonts.draw(c, &text, x, y + 152.6 + (34.0 - text.height) / 2.0, SOFT);
+            let over = if let Some(Paint::Flat(plain)) = t.menu.fill.filter(|_| !t.choice.bold) { plain } else { t.over };
+            choices(c, fonts, &options, glow, now, 9.0, over);
+            let text = fonts.text(&note, t.small, None);
+            fonts.draw(c, &text, x, y + 2.0 * line + 112.0 + (34.0 - text.height) / 2.0, t.soft);
             if let Some(again) = nodes.iter().find(|n| n.id == Id::Again) {
-                c.fill(again.area, 9.0, GO.mix(GO_OVER, glow.at(Id::Again, now)));
-                let text = fonts.text("Ask again", STRONG, None);
-                centered(c, fonts, &text, again.area, ON_GO);
+                t.main.draw(c, again.area, 9.0, glow.at(Id::Again, now));
+                let text = fonts.text("Ask again", t.strong, None);
+                centered(c, fonts, &text, again.area, t.on_main);
             }
         });
         (c.alpha, c.dy) = (alpha, dy);
@@ -1302,6 +1350,41 @@ mod tests {
     }
 
     #[test]
+    fn every_theme_works_the_same() {
+        for theme in &theme::THEMES {
+            let mut t = Test::new();
+            t.say(Say::Status(Box::new(crate::ui::Status { theme: theme.key, model: "sonnet".into(), effort: "medium".into(), ..Default::default() })));
+            t.show(true);
+            t.ask("[x] upgrade", Some(("Tooth of Eranikus", "37.1 DPS")), true);
+            t.answer(A);
+            t.wait(1500.0);
+            assert!(t.seen().contains("Upgrade") && t.seen().contains("Skip") && t.seen().contains("Keep Flame Wrath"), "{theme:?}: {}", t.seen());
+            t.click(Id::Pick);
+            t.wait(400.0);
+            t.click(Id::Model(2));
+            assert!(t.out().contains(&Do::Choose("model", "opus".into())), "{theme:?}");
+            t.wait(400.0);
+            let menu = t.p.menu_box();
+            for n in &t.p.nodes {
+                let home = if matches!(n.id, Id::Model(_) | Id::Effort(_) | Id::Again) { menu } else { t.p.panel(t.now) };
+                assert!(n.area.x >= home.x && n.area.right() <= home.right() && n.area.y >= home.y && n.area.bottom() <= home.bottom(), "{theme:?}: {:?} sticks out", n.id);
+            }
+            // The words in the menu's rows fit their buttons.
+            for (id, words) in [(Id::Effort(1), "Medium"), (Id::Model(1), "Sonnet")] {
+                let wide = t.p.fonts.text(words, Style { bold: true, ..theme.choice }, None).width;
+                assert!(wide < t.p.node(id).unwrap().0.w, "{theme:?}: {words} is too wide");
+            }
+            let (w, h) = t.p.size(t.now);
+            let (w, h) = ((w * 1.25) as i32, (h * 1.25) as i32);
+            let (mut pixels, mut shadows) = (vec![0u32; (w * h) as usize], Vec::new());
+            t.p.rescale(1.25, t.now);
+            t.p.paint(&mut Canvas::new(&mut pixels, w, h, 1.25, &mut shadows), t.now);
+            let edges = pixels[..w as usize].iter().chain(&pixels[pixels.len() - w as usize..]).map(|p| p >> 24).max();
+            assert!(edges < Some(40), "{theme:?} is cut off");
+        }
+    }
+
+    #[test]
     fn a_question_from_the_game_from_start_to_finish() {
         let mut t = Test::new();
         t.show(false);
@@ -1328,7 +1411,7 @@ mod tests {
             assert!(!t.seen().contains("VERDICT") && !t.seen().contains(" | "), "{}", t.seen());
         }
         t.wait(700.0);
-        assert!(t.p.title == "Ask Claude" && t.p.counting.is_some() && t.height() > short + 80.0);
+        assert!(t.p.title == NAME && t.p.counting.is_some() && t.height() > short + 80.0);
         assert!(t.seen().contains("\u{2191} Upgrade") && t.seen().contains("\u{2715} Skip") && t.seen().contains("Keep Flame Wrath"));
         assert_eq!(t.p.size(t.now), (460.0, t.height() + 44.0));
         // Nobody touches it, so it goes away by itself.
@@ -1423,7 +1506,7 @@ mod tests {
         assert!(t.seen().contains("First answer in full.") && t.p.title == "Thinking");
         t.answer("Second.");
         t.wait(400.0);
-        assert!(t.seen().contains("Second.") && t.p.title == "Ask Claude");
+        assert!(t.seen().contains("Second.") && t.p.title == NAME);
     }
 
     #[test]
@@ -1508,7 +1591,7 @@ mod tests {
         t.say(Say::Notice("I'll answer that one next".into()));
         assert!(!t.there(Id::Pick) && t.p.title == "I'll answer that one next");
         t.wait(5100.0);
-        assert!(t.there(Id::Pick) && t.p.title == "Ask Claude");
+        assert!(t.there(Id::Pick) && t.p.title == NAME);
         t.out();
         t.click(Id::New);
         t.wait(400.0);

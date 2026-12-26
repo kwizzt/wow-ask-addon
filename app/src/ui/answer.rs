@@ -19,6 +19,16 @@ impl Kind {
             Kind::Keep => "\u{2713} In use",
         }
     }
+
+    /// The mark in front of the words, drawn in a box of 12, for themes that draw their own.
+    pub fn drawing(self) -> &'static str {
+        match self {
+            Kind::Upgrade => "M6 10.5V1.8M2.4 5.2L6 1.6L9.6 5.2",
+            Kind::Sidegrade => "M1.4 6H10.6M3.8 3.4L1.2 6L3.8 8.6M8.2 3.4L10.8 6L8.2 8.6",
+            Kind::Skip => "M2 2L10 10M10 2L2 10",
+            Kind::Keep => "M1.6 6.5L4.7 9.6L10.5 2.6",
+        }
+    }
 }
 
 /// A line with a heading at its left: a set and its verdict, or one part of a quest answer.

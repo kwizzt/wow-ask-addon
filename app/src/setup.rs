@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FLAVOR: &str = "_forever_";
-const ADDON: [(&str, &str); 3] = [
-    ("AskClaude.toc", include_str!("../../addon/AskClaude/AskClaude.toc")),
-    ("AskClaude.lua", include_str!("../../addon/AskClaude/AskClaude.lua")),
-    ("Bindings.xml", include_str!("../../addon/AskClaude/Bindings.xml")),
+/// The folder keeps the name it had first, or WoW would forget its settings and your key.
+const ADDON: [(&str, &[u8]); 4] = [
+    ("AskClaude.toc", include_bytes!("../../addon/AskClaude/AskClaude.toc")),
+    ("AskClaude.lua", include_bytes!("../../addon/AskClaude/AskClaude.lua")),
+    ("Bindings.xml", include_bytes!("../../addon/AskClaude/Bindings.xml")),
+    ("icon.tga", include_bytes!("../../addon/AskClaude/icon.tga")),
 ];
 
 /// Accepts the WoW folder, the _forever_ folder, or anything inside it.
@@ -56,11 +58,11 @@ fn install_into(forever: &Path) -> Addon {
     let new = !folder.join(ADDON[0].0).is_file();
     let mut changed = false;
     let mut write = || -> std::io::Result<()> {
-        for (name, text) in ADDON {
+        for (name, data) in ADDON {
             let path = folder.join(name);
-            if std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+            if std::fs::read(&path).ok().as_deref() != Some(data) {
                 std::fs::create_dir_all(&folder)?;
-                std::fs::write(path, text)?;
+                std::fs::write(path, data)?;
                 changed = true;
             }
         }
@@ -206,7 +208,7 @@ mod tests {
     #[test]
     fn same_version_everywhere() {
         let version = env!("CARGO_PKG_VERSION");
-        assert!(ADDON[0].1.lines().any(|l| l == format!("## Version: {version}")));
+        assert!(String::from_utf8_lossy(ADDON[0].1).lines().any(|l| l == format!("## Version: {version}")));
         assert!(include_str!("../../CHANGELOG.md").lines().any(|l| l == format!("## {version}")));
     }
 }

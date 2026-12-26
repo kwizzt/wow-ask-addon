@@ -1,8 +1,8 @@
-ASK CLAUDE - for Windows
+SAGESTONE - for Windows
 
-Run AskClaudeSetup.exe. Ask Claude opens, puts the addon into WoW and helps you
+Run AskClaudeSetup.exe. Sagestone opens, puts the addon into WoW and helps you
 get Claude Code and sign in. Then start WoW and set your key under
-Options > Keybindings > Ask Claude. The app waits by the clock: click its icon
+Options > Keybindings > Sagestone. The app waits by the clock: click its icon
 for settings and updates.
 
 Pause it in the settings, or quit it, before copying anything private.
@@ -11,7 +11,7 @@ ADDON ONLY: copy addon\AskClaude into
 World of Warcraft\_forever_\Interface\AddOns\ and paste the copied block into
 any Claude chat yourself.
 
-TO REMOVE: uninstall "Ask Claude (unofficial)" in Windows settings.
+TO REMOVE: uninstall "Sagestone (unofficial)" in Windows settings.
 
 USING IT
    Item:      hover, press your key, then Ctrl+C. The answer opens in a small
@@ -25,7 +25,7 @@ USING IT
               Ready about 15-30 seconds after you log in.
    Quest:     the same key works on quests in your log and tracker.
    Chat link: hover over an item or quest someone posted, press the key.
-   Question:  same key while not over any of those, or type /claude. Write it,
+   Question:  same key while not over any of those, or type /sagestone. Write it,
               Shift+click or Ctrl+click items to link them, Enter, Ctrl+C.
    Popup:     Ctrl+Shift+Space shows or hides the answers. Questions typed
               there use your character's details from your last question in
@@ -34,7 +34,7 @@ USING IT
               stored. Needs Baganator/Syndicator, and each alt logged in once
               with it. Questions you type get the full lists. Asking about an
               item only sends where you have that item. Off until you tick it.
-   Macro:     /claude hover    (use it from a key while hovering)
+   Macro:     /sagestone hover    (use it from a key while hovering)
 
 GOOD TO KNOW
    - Ctrl+C sends the question to Claude, along with your level, race, class,

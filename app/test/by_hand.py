@@ -6,8 +6,8 @@ import uiautomation as auto
 
 auto.SetGlobalSearchTimeout(5)
 u.VkKeyScanW.restype = ctypes.c_short
-HUB, TRAY = "Ask Claude hub", 0x8002
-OVERLAY = "Ask Claude overlay"
+HUB, TRAY = "Sagestone hub", 0x8002
+OVERLAY = "Sagestone overlay"
 
 
 def handle(title):
@@ -37,6 +37,15 @@ def middle(c):
 
 
 def hit(title, name, kind=None):
+    if title == "Sagestone":  # what is further down has to be scrolled to first, as anyone would
+        for _ in range(12):
+            r = wintypes.RECT()
+            u.GetWindowRect(handle(title), ctypes.byref(r))
+            y = middle(part(title, name, kind))[1]
+            if r.top + 45 < y < min(r.bottom - 25, u.GetSystemMetrics(1) - 60):
+                break
+            u.SetCursorPos((r.left + r.right) // 2, r.top + 200)
+            wheel(1 if y <= r.top + 45 else -1)
     click(*middle(part(title, name, kind)))
     time.sleep(0.4)
 
@@ -108,7 +117,7 @@ def summon():
 summon()
 hit(OVERLAY, "New chat")
 found = names_in(OVERLAY)
-assert all(w in found for w in ("Ask Claude", "Sonnet, medium", "New chat", "Close", "Your question", "Send")), found
+assert all(w in found for w in ("Sagestone", "Sonnet, medium", "New chat", "Close", "Your question", "Send")), found
 b = box()
 assert color(b.left + 3, b.top + 3)[1] > 80, "the game shows through around the popup, not %r" % (color(b.left + 3, b.top + 3),)
 print("ok    a screen reader finds everything in the popup")
@@ -206,10 +215,10 @@ print("ok    dragged, and stays there")
 
 # ---- the settings ----
 u.PostMessageW(handle(HUB), TRAY, 0, 0x400)  # a click on the icon by the clock
-wait("the settings open from the icon", lambda: window("Ask Claude"))
+wait("the settings open from the icon", lambda: window("Sagestone"))
 time.sleep(1.5)
 picture("settings")
-found = names_in("Ask Claude")
+found = names_in("Sagestone")
 for words in ("Signed in, using your plan", "WoW addon", "Opus", "Medium", "Ctrl+Shift+Space", "Show it", "Reset place", "Pause", "Start with Windows"):
     assert words in found, "%r is missing: %s" % (words, found)
 
@@ -223,63 +232,96 @@ def at_startup():
 
 
 was = at_startup()
-hit("Ask Claude", "Start with Windows")
+hit("Sagestone", "Start with Windows")
 assert bool(at_startup()) != bool(was), "nothing changed at startup"
-part("Ask Claude", "Start with Windows").GetTogglePattern().Toggle()  # as a screen reader presses it
+part("Sagestone", "Start with Windows").GetTogglePattern().Toggle()  # as a screen reader presses it
 time.sleep(0.5)
 assert bool(at_startup()) == bool(was), "a screen reader can't press it"
 
-hit("Ask Claude", "Pause")
+hit("Sagestone", "Pause")
 count = len(asked())
 copy(block(50, "Question: paused?\n\nCharacter: level 54 Human Paladin"))
 time.sleep(1.5)
 assert len(asked()) == count and not shown(), "it answered while paused"
-hit("Ask Claude", "Pause")
+hit("Sagestone", "Pause")
 
-hit("Ask Claude", "Reset place")
-assert saved()["spot"] is None and "Reset place" not in names_in("Ask Claude")
-hit("Ask Claude", "Sonnet")
-hit("Ask Claude", "Low")
+hit("Sagestone", "Reset place")
+assert saved()["spot"] is None and "Reset place" not in names_in("Sagestone")
+hit("Sagestone", "Sonnet")
+hit("Sagestone", "Low")
 assert (saved()["model"], saved()["effort"]) == ("sonnet", "low"), saved()
 
-hit("Ask Claude", "Ctrl+Shift+Space")
-assert "Press keys..." in names_in("Ask Claude")
+hit("Sagestone", "Ctrl+Shift+Space")
+assert "Press keys..." in names_in("Sagestone")
 press(0x10, 0x51)  # Shift+Q is not enough
 time.sleep(0.5)
-assert "Use Ctrl or Alt with another key." in names_in("Ask Claude"), names_in("Ask Claude")
-hit("Ask Claude", "Ctrl+Shift+Space")
+assert "Use Ctrl or Alt with another key." in names_in("Sagestone"), names_in("Sagestone")
+hit("Sagestone", "Ctrl+Shift+Space")
 press(0x11, 0x12, 0x78)
 time.sleep(0.5)
-assert "Ctrl+Alt+F9" in names_in("Ask Claude") and saved()["keys"] == [3, 0x78], saved()
+assert "Ctrl+Alt+F9" in names_in("Sagestone") and saved()["keys"] == [3, 0x78], saved()
 press(0x11, 0x12, 0x78)
 wait("the new keys show the popup", drawn, 5)
 time.sleep(0.5)
 assert "Sonnet, low" in names_in(OVERLAY)
 press(0x11, 0x12, 0x78)
 wait("and hide it", lambda: not shown(), 3)
-u.SetForegroundWindow(handle("Ask Claude"))
+u.SetForegroundWindow(handle("Sagestone"))
 time.sleep(0.5)
 
-hit("Ask Claude", "Test")
-wait("Claude is tried out", lambda: "Works. Claude answered." in names_in("Ask Claude"), 20)
+# every theme: the popup changes its clothes in place, and still works
+hit("Sagestone", "Show it")
+wait("the popup shows for trying themes", shown, 5)
+time.sleep(0.6)
+place, plain = part(OVERLAY, "Close").BoundingRectangle, box()
+for theme in ("Gilded", "Parchment", "Arcane", "Forge", "Midnight"):
+    hit("Sagestone", theme + " theme")
+    time.sleep(0.4)
+    assert saved()["theme"] == theme.lower(), saved()
+    now = part(OVERLAY, "Close").BoundingRectangle
+    assert shown() and (now.left, now.top) == (place.left, place.top), "%s moved the popup: %s, %s" % (theme, now, place)
+    x, y = middle(part(OVERLAY, "Close"))
+    print("info  %s: %r" % (theme, color(x - 60, y - 12)))
+    copy(block(70 + len(theme), "Question: %s?\n\nLinked item (ID 9):\nTooth of Eranikus\n(37.1 damage per second)\nRequires Level 51\n\nCharacter: level 54 Human Paladin" % theme))
+    wait(theme + " shows an answer", lambda: "It is better." in names_in(OVERLAY) and "Thinking" not in names_in(OVERLAY), 15)
+    time.sleep(1)
+    picture("theme " + theme)
+    count = len(asked())
+    hit(OVERLAY, "Your question")
+    type_in("and %s" % theme.lower())
+    press(0x0D)
+    wait("a question typed in " + theme, lambda: len(asked()) == count + 1, 8)
+    wait("its answer", lambda: "Western Plaguelands." in names_in(OVERLAY), 8)
+    time.sleep(0.6)
+    hit(OVERLAY, "New chat")
+b = box()
+assert (b.left, b.top) == (plain.left, plain.top), "it did not come back to its place"
+hit(OVERLAY, "Close")
+wait("the popup closes after the themes", lambda: not shown(), 3)
+print("ok    every theme")
+u.SetForegroundWindow(handle("Sagestone"))
+time.sleep(0.5)
+
+hit("Sagestone", "Test")
+wait("Claude is tried out", lambda: "Works. Claude answered." in names_in("Sagestone"), 20)
 
 s = wintypes.RECT()
-u.SetWindowPos(handle("Ask Claude"), None, 0, 0, 200, 470, 0x16)
+u.SetWindowPos(handle("Sagestone"), None, 0, 0, 200, 470, 0x16)
 time.sleep(0.5)
-u.GetClientRect(handle("Ask Claude"), ctypes.byref(s))
+u.GetClientRect(handle("Sagestone"), ctypes.byref(s))
 assert s.right >= 419, "it can be made too narrow: %d" % s.right
-u.GetWindowRect(handle("Ask Claude"), ctypes.byref(s))
+u.GetWindowRect(handle("Sagestone"), ctypes.byref(s))
 u.SetCursorPos((s.left + s.right) // 2, s.top + 300)
 wheel(-20)
-hit("Ask Claude", "Check for updates")
-wait("it looks for updates", lambda: any(w in names_in("Ask Claude") for w in ("newest version", "Couldn't reach")), 30)
+hit("Sagestone", "Check for updates")
+wait("it looks for updates", lambda: any(w in names_in("Sagestone") for w in ("newest version", "Couldn't reach")), 30)
 picture("settings small")
 for _ in range(3):
     press(0x09)
     time.sleep(0.1)
 picture("settings by keyboard")
-u.PostMessageW(handle("Ask Claude"), 0x10, 0, 0)
-wait("the settings close again", lambda: not window("Ask Claude"))
+u.PostMessageW(handle("Sagestone"), 0x10, 0, 0)
+wait("the settings close again", lambda: not window("Sagestone"))
 assert app.poll() is None
 print("ok    every setting")
 
@@ -311,12 +353,12 @@ else:
     print("info  this machine shows no icons by the clock, so that wasn't tried")
 
 u.PostMessageW(handle(HUB), TRAY, 0, 0x400)
-wait("the settings open once more", lambda: window("Ask Claude"))
+wait("the settings open once more", lambda: window("Sagestone"))
 time.sleep(1)
-hit("Ask Claude", "Ctrl+Alt+F9")
-assert "Press keys..." in names_in("Ask Claude")
-u.PostMessageW(handle("Ask Claude"), 0x10, 0, 0)
-wait("the settings close while choosing keys", lambda: not window("Ask Claude"))
+hit("Sagestone", "Ctrl+Alt+F9")
+assert "Press keys..." in names_in("Sagestone")
+u.PostMessageW(handle("Sagestone"), 0x10, 0, 0)
+wait("the settings close while choosing keys", lambda: not window("Sagestone"))
 time.sleep(0.3)
 press(0x11, 0x12, 0x78)
 wait("the old keys work again", drawn, 5)

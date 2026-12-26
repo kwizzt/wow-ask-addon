@@ -1,17 +1,15 @@
 //! The settings window. Like the popup, it knows nothing about windows.
 use super::anim::{Anim, IN_OUT, LINEAR, OUT};
-use super::draw::{rect, rgb, Canvas, Color, Rect};
-use super::text::{style, Fonts, Text, BODY, SMALL, STRONG};
+use super::draw::{rect, Canvas, Color, Paint, Rect};
+use super::text::{Fonts, Text};
+use super::theme::{self, Face, THEMES};
 use super::view::*;
 use super::{Do, Feel, Status};
 use serde_json::{json, Value};
 use std::rc::Rc;
 
-pub const SIZE: (f64, f64) = (460.0, 700.0);
+pub const SIZE: (f64, f64) = (460.0, 820.0);
 pub const LEAST: (f64, f64) = (420.0, 420.0);
-pub const BACK: Color = rgb(0x18161C);
-const CARD: Color = rgb(0x232128);
-const TINT: Color = rgb(0x1F3631);
 const NOTES: f64 = 130.0; // the most room for an update's notes, which scroll beyond that
 
 /// The words for a key, by its Windows number.
@@ -54,7 +52,7 @@ fn claude_looks(state: &str) -> (Mark, &'static str, Option<(&'static str, bool)
 }
 
 enum Item {
-    Box(Rect, Color),
+    Card(Rect, bool), // or one with news
     Rule(Rect),
     Text(Rc<Text>, f64, f64, Color),
     Notes(Rc<Text>, Rect),
@@ -62,6 +60,7 @@ enum Item {
     Button(Id, Look),
     Trough(Rect),
     Switch(Id, Rect),
+    Sample(usize, Rect),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,6 +128,10 @@ impl Settings {
     pub fn status(&mut self, now: f64, status: &Status) {
         let first = self.now.version.is_empty();
         self.now = status.clone();
+        let theme = theme::named(status.theme);
+        if theme != self.fonts.theme {
+            self.fonts.dress(theme);
+        }
         let time = if first || self.feel.still { 0.0 } else { 150.0 };
         for (anim, on) in self.switches.iter_mut().zip([status.paused, status.startup]) {
             anim.go(if on { 1.0 } else { 0.0 }, now, time, LINEAR);
@@ -181,8 +184,10 @@ impl Settings {
     /// A line with a heading and words, and maybe a mark before it and buttons after it. Gives back its height.
     #[allow(clippy::too_many_arguments)]
     fn line(&mut self, b: Rect, first: bool, mark: Option<Mark>, name: &str, words: Vec<Item>, words_tall: f64, actions: &[Action], wide: f64) -> f64 {
-        let edge = if first { 0.0 } else { 1.0 };
-        let tall = (20.3 + words_tall + 20.0 + edge).max(60.0);
+        let t = self.fonts.theme;
+        let edge = if first { 0.0 } else { t.rule.0 };
+        let head = t.strong.line;
+        let tall = (head + words_tall + 20.0 + edge).max(60.0);
         if !first {
             self.items.push(Item::Rule(rect(b.x, b.y, b.w, 1.0)));
         }
@@ -192,13 +197,13 @@ impl Settings {
             self.items.push(Item::Dot(x + 5.0, middle, mark));
             x += 22.0;
         }
-        let top = middle - (20.3 + words_tall) / 2.0;
-        let heading = self.fonts.text(name, STRONG, Some(wide.max(1.0)));
-        self.items.push(Item::Text(heading, x, top, INK));
+        let top = middle - (head + words_tall) / 2.0;
+        let heading = self.fonts.text(name, t.strong, Some(wide.max(1.0)));
+        self.items.push(Item::Text(heading, x, top, t.name_ink));
         for item in words {
             self.items.push(match item {
-                Item::Text(text, dx, dy, color) => Item::Text(text, x + dx, top + 20.3 + dy, color),
-                Item::Notes(text, area) => Item::Notes(text, rect(x, top + 20.3, area.w, area.h)),
+                Item::Text(text, dx, dy, color) => Item::Text(text, x + dx, top + head + dy, color),
+                Item::Notes(text, area) => Item::Notes(text, rect(x, top + head, area.w, area.h)),
                 other => other,
             });
         }
@@ -214,18 +219,19 @@ impl Settings {
     }
 
     fn button_width(&mut self, action: &Action) -> f64 {
-        self.fonts.text(&action.words, if action.look == Look::Main { STRONG } else { BODY }, None).width + 28.0
+        self.fonts.text(&action.words, if action.look == Look::Main { self.fonts.theme.strong } else { self.fonts.theme.button() }, None).width + 28.0
     }
 
     /// The same, with plain words under the heading.
     #[allow(clippy::too_many_arguments)]
     fn worded(&mut self, b: Rect, first: bool, mark: Option<Mark>, name: &str, id: Id, words: &str, bad: bool, actions: &[Action]) -> f64 {
+        let t = self.fonts.theme;
         let taken: f64 = actions.iter().map(|a| self.button_width(a) + 12.0).sum();
         let wide = b.w - 30.0 - taken - if mark.is_some() { 22.0 } else { 0.0 };
-        let text = self.fonts.text(words, SMALL, Some(wide.max(1.0)));
+        let text = self.fonts.text(words, t.small, Some(wide.max(1.0)));
         let tall = text.height;
         let before = self.items.len();
-        let done = self.line(b, first, mark, name, vec![Item::Text(text, 0.0, 0.0, if bad { BAD } else { SOFT })], tall, actions, wide);
+        let done = self.line(b, first, mark, name, vec![Item::Text(text, 0.0, 0.0, if bad { t.bad } else { t.soft })], tall, actions, wide);
         // The words come right after the heading.
         if let Some(Item::Text(text, x, y, _)) = self.items[before..].iter().filter(|i| matches!(i, Item::Text(..))).nth(1) {
             self.nodes.push(Node::new(id, Role::Told, rect(*x, *y, text.width, text.height), format!("{name}: {words}")));
@@ -234,15 +240,15 @@ impl Settings {
     }
 
     fn choice(&mut self, b: Rect, first: bool, name: &str, id: fn(usize) -> Id, values: &[&str], chosen: &str, help: Option<&str>) -> f64 {
-        let mut y = b.y;
+        let (t, mut y) = (self.fonts.theme, b.y);
         if !first {
             self.items.push(Item::Rule(rect(b.x, y, b.w, 1.0)));
-            y += 1.0;
+            y += t.rule.0;
         }
         y += 12.0;
-        let heading = self.fonts.text(name, STRONG, None);
-        self.items.push(Item::Text(heading, b.x + 16.0, y, INK));
-        y += 28.3;
+        let heading = self.fonts.text(name, t.strong, None);
+        self.items.push(Item::Text(heading, b.x + 16.0, y, t.name_ink));
+        y += t.strong.line + 8.0;
         let trough = rect(b.x + 16.0, y, b.w - 32.0, 40.0);
         self.items.push(Item::Trough(trough));
         for (i, area) in share(trough.grow(-3.0), values.len(), 3.0).enumerate() {
@@ -250,20 +256,37 @@ impl Settings {
         }
         y += 40.0;
         if let Some(help) = help {
-            let text = self.fonts.text(help, SMALL, Some(b.w - 32.0));
+            let text = self.fonts.text(help, t.small, Some(b.w - 32.0));
             y += 8.0;
             let tall = text.height;
-            self.items.push(Item::Text(text, b.x + 16.0, y, SOFT));
+            self.items.push(Item::Text(text, b.x + 16.0, y, t.soft));
             y += tall;
         }
         y + 14.0 - b.y
     }
 
-    fn switch(&mut self, b: Rect, first: bool, name: &str, words: &str, id: Id, on: bool) -> f64 {
-        let text = self.fonts.text(words, SMALL, Some(b.w - 30.0 - 54.0));
+    /// The themes, each as a small sample of itself.
+    fn samples(&mut self, b: Rect) -> f64 {
+        let t = self.fonts.theme;
+        let heading = self.fonts.text("Theme", t.strong, None);
+        self.items.push(Item::Text(heading, b.x + 16.0, b.y + 12.0, t.name_ink));
+        let y = b.y + 12.0 + t.strong.line + 8.0;
+        for (i, area) in share(rect(b.x + 13.0, y, b.w - 26.0, 44.0), THEMES.len(), 6.0).enumerate() {
+            self.items.push(Item::Sample(i, area));
+            self.nodes.push(Node::new(Id::Theme(i), Role::Choice, area, format!("{} theme", THEMES[i].name)).on(THEMES[i] == *t));
+        }
+        let text = self.fonts.text(&format!("{}. {}.", t.name, t.about), t.small, Some(b.w - 32.0));
         let tall = text.height;
-        let done = self.line(b, first, None, name, vec![Item::Text(text, 0.0, 0.0, SOFT)], tall, &[], b.w - 84.0);
-        let edge = if first { 0.0 } else { 1.0 };
+        self.items.push(Item::Text(text, b.x + 16.0, y + 52.0, t.soft));
+        12.0 + t.strong.line + 8.0 + 52.0 + tall + 14.0
+    }
+
+    fn switch(&mut self, b: Rect, first: bool, name: &str, words: &str, id: Id, on: bool) -> f64 {
+        let t = self.fonts.theme;
+        let text = self.fonts.text(words, t.small, Some(b.w - 30.0 - 54.0));
+        let tall = text.height;
+        let done = self.line(b, first, None, name, vec![Item::Text(text, 0.0, 0.0, t.soft)], tall, &[], b.w - 84.0);
+        let edge = if first { 0.0 } else { t.rule.0 };
         let knob = rect(b.right() - 14.0 - 42.0, b.y + edge + (done - edge) / 2.0 - 12.0, 42.0, 24.0);
         self.items.push(Item::Switch(id, knob));
         self.nodes.push(Node::new(id, Role::Switch, rect(b.x, b.y, b.w, done), name).on(on));
@@ -271,8 +294,8 @@ impl Settings {
     }
 
     /// Ends a card that began at `from` by putting its ground under what was added since.
-    fn card(&mut self, at: usize, b: Rect, color: Color) {
-        self.items.insert(at, Item::Box(b, color));
+    fn card(&mut self, at: usize, b: Rect, news: bool) {
+        self.items.insert(at, Item::Card(b, news));
     }
 
     fn lay_out(&mut self, now: f64) {
@@ -281,17 +304,17 @@ impl Settings {
         let wide = (self.size.0.min(560.0) - 36.0).max(100.0);
         let x = ((self.size.0 - wide) / 2.0).max(18.0);
         let mut y = 18.0;
-        let s = self.now.clone();
+        let (s, t) = (self.now.clone(), self.fonts.theme);
         let button = |id, words: &str, look| Action { id, words: words.into(), look, off: false };
 
-        let heading = self.fonts.text("Ask Claude", style(20.0, true), None);
-        let version = self.fonts.text(&s.version, SMALL, None);
-        let (over, under) = (self.fonts.base(style(20.0, true)), self.fonts.base(SMALL));
-        self.nodes.push(Node::new(Id::Version, Role::Words, rect(x + 4.0, y, 200.0, 29.0), format!("Ask Claude {}", s.version)));
+        let heading = self.fonts.text("Sagestone", t.heading, None);
+        let version = self.fonts.text(&s.version, t.small, None);
+        let (over, under) = (self.fonts.base(t.heading), self.fonts.base(t.small));
+        self.nodes.push(Node::new(Id::Version, Role::Words, rect(x + 4.0, y, 200.0, t.heading.line), format!("Sagestone {}", s.version)));
         let after = x + 4.0 + heading.width + 10.0;
-        self.items.push(Item::Text(heading, x + 4.0, y, INK));
-        self.items.push(Item::Text(version, after, y + over - under, SOFT));
-        y += 29.0 + 14.0;
+        self.items.push(Item::Text(heading, x + 4.0, y, t.title_ink));
+        self.items.push(Item::Text(version, after, y + over - under, t.soft));
+        y += t.heading.line + 14.0;
 
         if let Some(update) = &s.update {
             let at = self.items.len();
@@ -302,9 +325,9 @@ impl Settings {
                 off: s.updating || (self.update_words.is_some() && !self.update_failed),
             };
             let room = wide - 30.0 - self.button_width(&action) - 12.0;
-            let mut notes = self.fonts.text(&words, SMALL, Some(room));
+            let mut notes = self.fonts.text(&words, t.small, Some(room));
             if notes.height > NOTES {
-                notes = self.fonts.text(&words, SMALL, Some(room - 10.0));
+                notes = self.fonts.text(&words, t.small, Some(room - 10.0));
             }
             let shown = notes.height.min(NOTES);
             self.notes_most = notes.height - shown;
@@ -315,7 +338,7 @@ impl Settings {
             if let Some(area) = self.items[at..].iter().find_map(|i| if let Item::Notes(_, area) = i { Some(*area) } else { None }) {
                 self.nodes.push(Node::new(Id::Notes, Role::Told, area, format!("{name}. {words}")));
             }
-            self.card(at, rect(x, y, wide, tall), TINT);
+            self.card(at, rect(x, y, wide, tall), true);
             y += tall + 12.0;
         }
 
@@ -333,7 +356,7 @@ impl Settings {
             (Mark::Busy, "Looking for WoW...", None)
         } else {
             let words = match s.addon.then {
-                "restart" => "Installed. Restart WoW, then set your key under Options > Keybindings > Ask Claude.",
+                "restart" => "Installed. Restart WoW, then set your key under Options > Keybindings > Sagestone.",
                 "reload" => "Updated. Type /reload in WoW to use it.",
                 _ => "Installed and up to date",
             };
@@ -341,13 +364,18 @@ impl Settings {
         };
         let action: Vec<Action> = action.into_iter().collect();
         y += self.worded(rect(x, y, wide, 0.0), false, Some(mark), "WoW addon", Id::AddonNote, words, false, &action);
-        self.card(at, rect(x, top, wide, y - top), CARD);
+        self.card(at, rect(x, top, wide, y - top), false);
+        y += 12.0;
+
+        let (at, top) = (self.items.len(), y);
+        y += self.samples(rect(x, y, wide, 0.0));
+        self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
 
         let (at, top) = (self.items.len(), y);
         y += self.choice(rect(x, y, wide, 0.0), true, "Model", Id::Model, &MODELS, &s.model, None);
         y += self.choice(rect(x, y, wide, 0.0), false, "Thinking effort", Id::Effort, &EFFORTS, &s.effort, Some("Higher is slower and uses more of your plan."));
-        self.card(at, rect(x, top, wide, y - top), CARD);
+        self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
 
         let (at, top) = (self.items.len(), y);
@@ -367,31 +395,31 @@ impl Settings {
             actions.insert(0, button(Id::Spot, "Reset place", Look::Plain));
         }
         y += self.worded(rect(x, y, wide, 0.0), false, None, "Popup", Id::Label(1), "Drag its top edge to move it", false, &actions);
-        self.card(at, rect(x, top, wide, y - top), CARD);
+        self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
 
         let (at, top) = (self.items.len(), y);
         y += self.switch(rect(x, y, wide, 0.0), true, "Pause", "Stops reading what you copy", Id::Paused, s.paused);
         y += self.switch(rect(x, y, wide, 0.0), false, "Start with Windows", "Waits by the clock until you ask something", Id::Startup, s.startup);
-        self.card(at, rect(x, top, wide, y - top), CARD);
+        self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
 
-        let check = self.fonts.text("Check for updates", BODY, None).width + 20.0;
+        let check = self.fonts.text("Check for updates", t.button(), None).width + 20.0;
         self.items.push(Item::Button(Id::Check, Look::Quiet));
         self.nodes.push(Node::new(Id::Check, Role::Button, rect(x - 6.0, y, check, 34.0), "Check for updates"));
         let (words, bad) = self.check_words.clone();
-        let text = self.fonts.text(&words, SMALL, Some((wide - check).max(1.0)));
-        let line = y + 17.0 - BODY.line / 2.0 + self.fonts.base(BODY) - under;
+        let text = self.fonts.text(&words, t.small, Some((wide - check).max(1.0)));
+        let line = y + 17.0 - t.button().line / 2.0 + self.fonts.base(t.button()) - under;
         if !words.is_empty() {
             self.nodes.push(Node::new(Id::CheckNote, Role::Told, rect(x - 6.0 + check, line, text.width, text.height), words));
         }
-        self.items.push(Item::Text(text, x - 6.0 + check, line, if bad { BAD } else { SOFT }));
+        self.items.push(Item::Text(text, x - 6.0 + check, line, if bad { t.bad } else { t.soft }));
         y += 40.0;
-        let about = "You can close this window. Ask Claude stays by the clock. Unofficial: not made or approved by Anthropic or Blizzard.";
-        let text = self.fonts.text(about, SMALL, Some(wide - 8.0));
+        let about = "You can close this window. Sagestone stays by the clock. Unofficial: not made or approved by Anthropic or Blizzard.";
+        let text = self.fonts.text(about, t.small, Some(wide - 8.0));
         self.nodes.push(Node::new(Id::Label(2), Role::Words, rect(x + 4.0, y, text.width, text.height), about));
         let tall = text.height;
-        self.items.push(Item::Text(text, x + 4.0, y, SOFT));
+        self.items.push(Item::Text(text, x + 4.0, y, t.soft));
         self.tall = y + tall + 22.0;
 
         // By their place on screen from here on.
@@ -523,6 +551,7 @@ impl Settings {
             Id::AddonGo => self.out.push(Do::ChooseWow),
             Id::Model(i) => self.out.push(Do::Choose("model", MODELS[i].into())),
             Id::Effort(i) => self.out.push(Do::Choose("effort", EFFORTS[i].into())),
+            Id::Theme(i) => self.out.push(Do::Choose("theme", THEMES[i].key.into())),
             Id::Keys if !self.capturing => {
                 self.capturing = true;
                 self.keys_problem.clear();
@@ -533,7 +562,7 @@ impl Settings {
             Id::Paused => self.out.push(Do::Choose("paused", (!self.now.paused).into())),
             Id::Startup => self.out.push(Do::Choose("startup", (!self.now.startup).into())),
             Id::Install => {
-                self.update_words = Some("Downloading. Ask Claude closes and opens again by itself.".into());
+                self.update_words = Some("Downloading. Sagestone closes and opens again by itself.".into());
                 self.update_failed = false;
                 self.out.push(Do::InstallUpdate);
             }
@@ -553,9 +582,9 @@ impl Settings {
                     self.focus_on(next, now);
                 }
             }
-            (Key::Left | Key::Right, Some(id @ (Id::Model(i) | Id::Effort(i)))) => {
+            (Key::Left | Key::Right, Some(id @ (Id::Model(i) | Id::Effort(i) | Id::Theme(i)))) => {
                 let to = if key == Key::Right { i + 1 } else { i.wrapping_sub(1) };
-                let next = if matches!(id, Id::Model(_)) { Id::Model(to) } else { Id::Effort(to) };
+                let next = match id { Id::Model(_) => Id::Model(to), Id::Theme(_) => Id::Theme(to), _ => Id::Effort(to) };
                 if self.nodes.iter().any(|n| n.id == next) {
                     self.activate(next, now);
                     (self.focus, self.ringed) = (Some(next), true);
@@ -602,28 +631,35 @@ impl Settings {
     }
 
     pub fn paint(&mut self, c: &mut Canvas, now: f64) {
-        let ground = 0xFF00_0000 | (BACK.r as u32) << 16 | (BACK.g as u32) << 8 | BACK.b as u32;
+        let t = self.fonts.theme;
+        let ground = 0xFF00_0000 | (t.ground.r as u32) << 16 | (t.ground.g as u32) << 8 | t.ground.b as u32;
         c.clear(ground);
         let up = self.scroll.at(now);
         let area_of = |id: Id| self.nodes.iter().find(|n| n.id == id);
         c.dy = -up;
         for item in &self.items {
             match item {
-                Item::Box(b, color) => c.fill(*b, 14.0, *color),
-                Item::Rule(b) => c.fill(*b, 0.0, LINE),
+                Item::Card(b, news) => {
+                    let fill = if *news { Some(Paint::Flat(t.fresh)) } else { t.card.fill };
+                    Face { fill, over: t.fresh, ..t.card }.draw(c, *b, 14.0, 0.0);
+                }
+                Item::Rule(b) => {
+                    let inset = if t.card.edge.is_some() { 1.0 } else { 0.0 };
+                    rule(c, t, b.x + inset, b.y, b.w - 2.0 * inset);
+                }
                 Item::Text(text, x, y, color) => self.fonts.draw(c, text, *x, *y, *color),
-                Item::Trough(b) => c.fill(*b, 10.0, BACK),
+                Item::Trough(b) => t.trough.draw(c, *b, 10.0, 0.0),
                 Item::Notes(text, area) => {
                     let (fonts, scrolled) = (&mut self.fonts, self.notes_scroll);
-                    c.clipped(*area, |c| fonts.draw(c, text, area.x, area.y - scrolled, rgb(0xA9D5CB)));
+                    c.clipped(*area, |c| fonts.draw(c, text, area.x, area.y - scrolled, t.notes));
                     if self.notes_most > 0.0 {
                         let tall = area.h * area.h / text.height;
                         let at = area.y + scrolled / self.notes_most * (area.h - tall);
-                        c.fill(rect(area.right() - 5.0, at, 4.0, tall), 2.0, EDGE);
+                        c.fill(rect(area.right() - 5.0, at, 4.0, tall), 2.0, t.edge);
                     }
                 }
                 Item::Dot(x, y, mark) => {
-                    let color = match mark { Mark::Good => GO, Mark::Bad => BAD, Mark::Busy => rgb(0x6D6877) };
+                    let color = match mark { Mark::Good => t.good, Mark::Bad => t.bad, Mark::Busy => t.busy };
                     let part = (now / 1000.0).rem_euclid(1.0) * 2.0;
                     let pulse = if *mark == Mark::Busy && !self.feel.still { 0.7 * IN_OUT.at(if part < 1.0 { part } else { 2.0 - part }) } else { 0.0 };
                     c.dot(*x, *y, 5.0, color.fade(1.0 - pulse));
@@ -636,9 +672,9 @@ impl Settings {
                         c.alpha *= 0.5;
                     }
                     let (size, color) = match look {
-                        Look::Main => { c.fill(b, 9.0, GO.mix(GO_OVER, lit)); (STRONG, ON_GO) }
-                        Look::Plain => { c.fill(b, 9.0, OVER.fade(lit)); c.border(b, 9.0, 1.0, EDGE); (BODY, INK) }
-                        Look::Quiet => { c.fill(b, 9.0, OVER.fade(lit)); (BODY, SOFT) }
+                        Look::Main => { t.main.draw(c, b, 9.0, lit); (t.strong, t.on_main) }
+                        Look::Plain => { t.plain.draw(c, b, 9.0, lit); (t.button(), t.ink) }
+                        Look::Quiet => { c.fill(b, t.plain.round(9.0), t.over.fade(lit)); (t.button(), t.soft) }
                     };
                     let text = self.fonts.text(&n.name, size, None);
                     centered(c, &mut self.fonts, &text, b, color);
@@ -646,23 +682,34 @@ impl Settings {
                 }
                 Item::Switch(id, b) => {
                     let at = self.switches[usize::from(*id == Id::Startup)].at(now);
-                    c.fill(*b, 12.0, rgb(0x5B5764).mix(rgb(0x2F8F7E), at));
-                    c.dot(b.x + 12.0 + 18.0 * at, b.y + 12.0, 9.0, rgb(0xFFFFFF));
+                    c.fill(*b, 12.0, t.track[0].mix(t.track[1], at));
+                    c.dot(b.x + 12.0 + 18.0 * at, b.y + 12.0, 9.0, t.knob);
+                }
+                Item::Sample(i, b) => {
+                    let (on, [inside, frame, button]) = (THEMES[*i] == *t, THEMES[*i].sample);
+                    let lit = self.glow.at(Id::Theme(*i), now);
+                    if on || lit > 0.0 {
+                        c.border(*b, 8.0, 2.0, if on { t.title_ink } else { t.edge.fade(lit) });
+                    }
+                    let b = b.grow(-5.0);
+                    c.fill(b, 5.0, frame);
+                    c.fill(b.grow(-4.0), 2.0, inside);
+                    c.fill(rect(b.right() - 23.0, b.bottom() - 14.0, 16.0, 7.0), 2.0, button);
                 }
             }
         }
         c.dy = 0.0;
-        let options: Vec<Node> = self.nodes.iter().filter(|n| n.role == Role::Choice).cloned().collect();
-        choices(c, &mut self.fonts, &options, &self.glow, now, 8.0, OVER, BODY);
+        let options: Vec<Node> = self.nodes.iter().filter(|n| matches!(n.id, Id::Model(_) | Id::Effort(_))).cloned().collect();
+        choices(c, &mut self.fonts, &options, &self.glow, now, 8.0, t.over);
         if self.ringed && self.focused {
             if let Some(n) = self.focus.and_then(|id| self.nodes.iter().find(|n| n.id == id)) {
                 let knob = self.items.iter().find_map(|i| if let Item::Switch(id, b) = i { (*id == n.id).then(|| Rect { y: b.y - up, ..*b }) } else { None });
-                let r = if knob.is_some() { 12.0 } else if n.role == Role::Choice { 8.0 } else { 9.0 };
-                ring(c, knob.unwrap_or(n.area), r, 2.0);
+                let r = if knob.is_some() { 12.0 } else if matches!(n.id, Id::Theme(_)) { 8.0 } else if n.role == Role::Choice { t.on.round(8.0) } else { t.plain.round(9.0) };
+                ring(c, knob.unwrap_or(n.area), r, 2.0, t.ring);
             }
         }
         if let Some(thumb) = self.thumb(now) {
-            c.fill(rect(thumb.x + 3.0, thumb.y + 3.0, 6.0, thumb.h - 6.0), 3.0, EDGE);
+            c.fill(rect(thumb.x + 3.0, thumb.y + 3.0, 6.0, thumb.h - 6.0), 3.0, t.edge);
         }
     }
 }
@@ -701,7 +748,7 @@ mod tests {
     fn every_button_asks_for_its_thing() {
         let mut s = new(|s| s.moved = true);
         for (id, wish) in [
-            (Id::Model(2), Do::Choose("model", "opus".into())), (Id::Effort(4), Do::Choose("effort", "max".into())), (Id::AddonGo, Do::ChooseWow),
+            (Id::Theme(4), Do::Choose("theme", "forge".into())), (Id::Model(2), Do::Choose("model", "opus".into())), (Id::Effort(4), Do::Choose("effort", "max".into())), (Id::AddonGo, Do::ChooseWow),
             (Id::Spot, Do::Choose("spot", Value::Null)), (Id::Try, Do::TryPopup), (Id::Paused, Do::Choose("paused", true.into())),
             (Id::Startup, Do::Choose("startup", true.into())), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
         ] {
@@ -724,6 +771,21 @@ mod tests {
         assert_eq!(click(&mut s, Id::ClaudeGo), [Do::Claude("install")]);
         s.claude(0.0, "signed out", "");
         assert_eq!(click(&mut s, Id::ClaudeGo), [Do::Claude("sign in")]);
+    }
+
+    #[test]
+    fn everything_fits_in_every_theme() {
+        for theme in &THEMES {
+            let mut s = new(|s| (s.theme, s.moved, s.update) = (theme.key, true, Some(pretend_update("1.3.0", "- Something new"))));
+            s.claude(0.0, "missing", "");
+            for size in [SIZE, LEAST] {
+                s.resize(0.0, size);
+                for n in s.nodes.iter().filter(|n| n.role != Role::Track) {
+                    assert!(n.area.x >= 0.0 && n.area.right() <= size.0 - 12.0, "{theme:?}: {:?} sticks out", n.id);
+                }
+            }
+            assert!(s.nodes.iter().any(|n| n.on && n.name == format!("{} theme", theme.name)));
+        }
     }
 
     #[test]
@@ -770,14 +832,14 @@ mod tests {
         let mut s = new(|_| {});
         s.resize(0.0, (460.0, 430.0));
         let mut order = Vec::new();
-        for _ in 0..9 {
+        for _ in 0..10 {
             s.input(0.0, Input::Key(Key::Tab, NONE));
             let id = s.focus().unwrap();
             let b = s.nodes.iter().find(|n| n.id == id).unwrap().area;
             assert!(b.y >= 0.0 && b.bottom() <= 430.0, "{id:?} was scrolled into view");
             order.push(id);
         }
-        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Paused, Id::Startup, Id::Check]);
+        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Paused, Id::Startup, Id::Check]);
         for _ in 0..2 {
             s.input(0.0, Input::Key(Key::Tab, Held { shift: true, ..NONE }));
         }

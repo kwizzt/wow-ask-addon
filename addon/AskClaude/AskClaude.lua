@@ -1,4 +1,4 @@
--- Ask Claude: builds a marked block of text for you to copy. The Ask Claude app
+-- Sagestone: builds a marked block of text for you to copy. The Sagestone app
 -- answers it over the game. It never touches the network or the clipboard itself.
 
 BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item or quest, or type"
@@ -864,7 +864,7 @@ local function showCopy(question, verdict, typed)
 end
 
 local function ask(question, typed)
-	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
+	if InCombatLockdown() then complain("Sagestone can't be used in combat.") return end
 	quickCheck = nil
 	payload = wrap(newID(), buildBody(question, typed))
 	hovered, fromChat = nil, false
@@ -942,7 +942,7 @@ local function buildTyping()
 	typing:SetAllPoints()
 	local title = newText(typing, "GameFontNormalMed2", GOLD)
 	title:SetPoint("TOPLEFT", 18, -14)
-	title:SetText("Ask Claude")
+	title:SetText("Sagestone")
 
 	local holder = CreateFrame("Frame", nil, typing, "InsetFrameTemplate")
 	holder:SetPoint("TOPLEFT", 16, -36)
@@ -1007,7 +1007,7 @@ local function buildTyping()
 		root:CreateTitle("When hovering")
 		root:CreateCheckbox("Show tooltips for chat links", function() return not AskClaudeDB.noTips end,
 			function() AskClaudeDB.noTips = not AskClaudeDB.noTips or nil end)
-		root:CreateCheckbox("Show the Ask Claude key", function() return not AskClaudeDB.noHint end,
+		root:CreateCheckbox("Show the Sagestone key", function() return not AskClaudeDB.noHint end,
 			function() AskClaudeDB.noHint = not AskClaudeDB.noHint or nil end)
 	end)
 end
@@ -1131,7 +1131,7 @@ local function addKeyHint(tooltip)
 	local key = try(GetBindingKey, "ASKCLAUDE_HOVER")
 	if not usable(key) then return end
 	local name = try(GetBindingText, key)
-	tooltip:AddLine((usable(name) and name or key) .. ": Ask Claude", 0.56, 0.85, 0.79)
+	tooltip:AddLine((usable(name) and name or key) .. ": Ask Sagestone", 0.56, 0.85, 0.79)
 	tooltip:Show() -- makes room for the line
 end
 
@@ -1207,7 +1207,7 @@ function AskClaude_AskHovered()
 		for i = 2, try(GameTooltip.NumLines, GameTooltip) or 0 do
 			local left = _G["GameTooltipTextLeft" .. i]
 			local text = left and trim(plain(try(left.GetText, left)))
-			if text and text ~= "" and not text:find(": Ask Claude$") then lines[#lines + 1] = text end
+			if text and text ~= "" and not text:find(": Ask Sagestone$") then lines[#lines + 1] = text end
 		end
 	end
 	local question = OTHER_QUESTION
@@ -1263,8 +1263,9 @@ loader:SetScript("OnEvent", function(self, _, name)
 	end
 end)
 
-SLASH_ASKCLAUDE1 = "/askclaude"
+SLASH_ASKCLAUDE1 = "/sagestone"
 SLASH_ASKCLAUDE2 = "/claude"
+SLASH_ASKCLAUDE3 = "/askclaude"
 SlashCmdList.ASKCLAUDE = function(msg)
 	if trim(msg or ""):lower() == "hover" then AskClaude_AskHovered() else AskClaude_Open() end
 end

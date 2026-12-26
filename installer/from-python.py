@@ -16,4 +16,4 @@ if done.returncode or not os.path.exists(app):
     sys.exit("The new version didn't install (code %s)." % done.returncode)
 with open(os.path.join(folder, "ask_claude.py"), "w", encoding="utf-8") as f:
     f.write("import subprocess\nsubprocess.Popen([%r])\n" % app)
-print("Installed. Open Ask Claude from your desktop.")
+print("Installed. Open Sagestone from your desktop.")

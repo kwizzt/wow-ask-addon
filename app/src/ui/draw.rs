@@ -1,5 +1,8 @@
 //! Paints rounded shapes and shadows straight into memory. The graphics card is left to the game.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Color {
     pub r: u8,
@@ -10,6 +13,11 @@ pub struct Color {
 
 pub const fn rgb(hex: u32) -> Color {
     Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a: 1.0 }
+}
+
+/// See-through, from 0 to 1.
+pub const fn tint(hex: u32, a: f32) -> Color {
+    Color { a, ..rgb(hex) }
 }
 
 impl Color {
@@ -83,6 +91,256 @@ impl Shape {
     }
 }
 
+pub type Stops = &'static [(f32, Color)];
+
+/// What a shape is filled with. Gradients are measured on the box they fill.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Paint {
+    Flat(Color),
+    Slant(f64, Stops), // the direction in degrees, as in CSS: 180 goes down
+    Round { at: (f64, f64), reach: (f64, f64), stops: Stops },
+}
+
+/// A fine pattern over a fill, such as stone or paper: smooth noise, stretched as wanted.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Grain {
+    pub color: Color,
+    pub strength: f32,
+    pub across: f64, // waves in a unit
+    pub down: f64,
+    pub seed: u32,
+}
+
+const TILE: (usize, usize) = (512, 256); // real pixels, after which the pattern repeats
+
+impl Grain {
+    /// How strongly the pattern shows at each pixel. Worked out once for each screen scale.
+    fn tile(&self, scale: f64) -> Rc<Vec<u8>> {
+        thread_local!(static MADE: RefCell<Vec<((Grain, u64), Rc<Vec<u8>>)>> = const { RefCell::new(Vec::new()) });
+        let key = (*self, scale.to_bits());
+        MADE.with(|made| {
+            let mut made = made.borrow_mut();
+            if let Some((_, tile)) = made.iter().find(|(k, _)| *k == key) {
+                return tile.clone();
+            }
+            if made.len() > 3 {
+                made.remove(0);
+            }
+            made.push((key, Rc::new(self.weave(scale))));
+            made[made.len() - 1].1.clone()
+        })
+    }
+
+    fn weave(&self, scale: f64) -> Vec<u8> {
+        let mix = |x: u32, y: u32, z: u32| {
+            let mut v = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77) ^ z.wrapping_mul(0xC2B2_AE3D) ^ self.seed.wrapping_mul(0x27D4_EB2F);
+            v = (v ^ v >> 15).wrapping_mul(0x2C1B_3C6D);
+            v = (v ^ v >> 12).wrapping_mul(0x297A_2D39);
+            v ^ v >> 15
+        };
+        let smooth = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        let mut sum = vec![0f32; TILE.0 * TILE.1];
+        for octave in 0..3u32 {
+            let part = (1u32 << octave) as f32;
+            let cells = |waves: f64, size: usize| ((waves * size as f64 / scale * part as f64).round() as u32).clamp(1, size as u32);
+            let (nx, ny) = (cells(self.across, TILE.0), cells(self.down, TILE.1));
+            let slopes: Vec<(f32, f32)> = (0..ny).flat_map(|y| (0..nx).map(move |x| (x, y))).map(|(x, y)| {
+                let angle = mix(x, y, octave) as f32 / u32::MAX as f32 * std::f32::consts::TAU;
+                angle.sin_cos()
+            }).collect();
+            let columns: Vec<(usize, usize, f32, f32)> = (0..TILE.0).map(|x| {
+                let at = (x as f32 + 0.5) * nx as f32 / TILE.0 as f32;
+                let cell = at as usize;
+                (cell, (cell + 1) % nx as usize, at - cell as f32, smooth(at - cell as f32))
+            }).collect();
+            for y in 0..TILE.1 {
+                let at = (y as f32 + 0.5) * ny as f32 / TILE.1 as f32;
+                let (cell, fy) = (at as usize, at - (at as usize) as f32);
+                let (upper, lower) = (cell * nx as usize, (cell + 1) % ny as usize * nx as usize);
+                let ey = smooth(fy);
+                for (x, (left, right, fx, ex)) in columns.iter().enumerate() {
+                    let dot = |g: (f32, f32), dx: f32, dy: f32| g.0 * dx + g.1 * dy;
+                    let a = dot(slopes[upper + left], *fx, fy);
+                    let b = dot(slopes[upper + right], fx - 1.0, fy);
+                    let c = dot(slopes[lower + left], *fx, fy - 1.0);
+                    let d = dot(slopes[lower + right], fx - 1.0, fy - 1.0);
+                    let (top, bottom) = (a + (b - a) * ex, c + (d - c) * ex);
+                    sum[y * TILE.0 + x] += (top + (bottom - top) * ey) / part;
+                }
+            }
+        }
+        sum.iter().map(|v| (((v + 1.0) / 2.0 - 0.42) * self.strength * 255.0).clamp(0.0, 255.0) as u8).collect()
+    }
+}
+
+fn whole(c: Color) -> u32 {
+    0xFF00_0000 | (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32
+}
+
+/// A fill worked out for one place on the screen.
+struct Shade {
+    flat: bool,
+    steps: Vec<u32>, // 256 of them
+    round: bool,
+    at: (f32, f32), // where it starts, or its middle
+    by: (f32, f32), // how far one pixel goes along it
+}
+
+impl Shade {
+    fn new(paint: &Paint, b: Rect) -> Shade {
+        let stops = match paint {
+            Paint::Flat(color) => return Shade { flat: true, steps: vec![whole(*color)], round: false, at: (0.0, 0.0), by: (0.0, 0.0) },
+            Paint::Slant(_, stops) | Paint::Round { stops, .. } => stops,
+        };
+        let steps = (0..256).map(|i| {
+            let t = i as f32 / 255.0;
+            let next = stops.iter().position(|(at, _)| *at >= t).unwrap_or(stops.len() - 1);
+            let ((from, a), (to, b)) = (stops[next.saturating_sub(1)], stops[next]);
+            let color = if to > from { a.mix(b, ((t - from) / (to - from)).clamp(0.0, 1.0) as f64) } else { b };
+            whole(color)
+        }).collect();
+        let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        match paint {
+            Paint::Round { at, reach, .. } => Shade {
+                flat: false, steps, round: true, at: ((b.x + b.w * at.0) as f32, (b.y + b.h * at.1) as f32),
+                by: ((255.0 / (b.w * reach.0)) as f32, (255.0 / (b.h * reach.1)) as f32),
+            },
+            Paint::Slant(degrees, _) => {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let (dx, dy) = (if sin.abs() < 1e-9 { 0.0 } else { sin }, -cos);
+                let long = (b.w * dx).abs() + (b.h * dy).abs();
+                Shade { flat: false, steps, round: false, at: ((cx - dx * long / 2.0) as f32, (cy - dy * long / 2.0) as f32), by: ((dx * 255.0 / long) as f32, (dy * 255.0 / long) as f32) }
+            }
+            Paint::Flat(_) => unreachable!(),
+        }
+    }
+
+    fn step(&self, x: i32, y: i32) -> u32 {
+        let (dx, dy) = ((x as f32 + 0.5 - self.at.0) * self.by.0, (y as f32 + 0.5 - self.at.1) * self.by.1);
+        let t = if self.round { (dx * dx + dy * dy).sqrt() } else { dx + dy };
+        self.steps[(t.clamp(0.0, 255.0) + 0.5) as usize]
+    }
+
+    /// Paints a stretch of a row, from the pixel at `x`. `places` is room to work in.
+    fn run(&self, line: &mut [u32], x: i32, y: i32, same: Option<u32>, grain: Option<(&[u8], u32)>, places: &mut Vec<u8>) {
+        if let Some(c) = same {
+            line.fill(c);
+        } else {
+            // First how far along the fill each pixel is, in a loop simple enough to do several at once.
+            let (dx, dy) = ((x as f32 + 0.5 - self.at.0) * self.by.0, (y as f32 + 0.5 - self.at.1) * self.by.1);
+            places.clear();
+            if self.round {
+                let down = dy * dy;
+                places.extend((0..line.len() as i32).map(|i| { let across = dx + i as f32 * self.by.0; ((across * across + down).sqrt() + 0.5) as u8 }));
+            } else {
+                places.extend((0..line.len() as i32).map(|i| (dx + dy + i as f32 * self.by.0 + 0.5) as u8));
+            }
+            line.iter_mut().zip(places.iter()).for_each(|(p, at)| *p = self.steps[*at as usize]);
+        }
+        let Some((tile, ink)) = grain else { return };
+        let row = &tile[(y as usize % TILE.1) * TILE.0..][..TILE.0];
+        let (ink_rb, ink_g) = (ink & 0xFF00FF, ink >> 8 & 255);
+        let mut at = x as usize % TILE.0;
+        let mut rest = line;
+        while !rest.is_empty() {
+            let (now, later) = rest.split_at_mut(rest.len().min(TILE.0 - at));
+            for (p, g) in now.iter_mut().zip(&row[at..]) {
+                // Red and blue are far enough apart to be mixed in one go.
+                let g = *g as u32 + (*g as u32 >> 7);
+                let rb = ((*p & 0xFF00FF) * (256 - g) + ink_rb * g) >> 8 & 0xFF00FF;
+                let green = ((*p >> 8 & 255) * (256 - g) + ink_g * g) & 0xFF00;
+                *p = 0xFF00_0000 | rb | green;
+            }
+            (rest, at) = (later, 0);
+        }
+    }
+
+    fn same_along_a_row(&self) -> bool {
+        self.flat || (!self.round && self.by.0 == 0.0)
+    }
+}
+
+/// Where a drawing goes, how large its units are, and whether it is mirrored (a size below 0).
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    pub kx: f64,
+    pub ky: f64,
+}
+
+pub fn place(x: f64, y: f64, k: f64) -> Place {
+    Place { x, y, kx: k, ky: k }
+}
+
+type Points = Vec<(f64, f64)>;
+
+/// Reads the part of SVG's path language that the drawings here use: M, L, H, V, C, S and Z, all with absolute places.
+fn trace(drawing: &str, to: Place) -> Vec<(Points, bool)> {
+    let mut numbers = Vec::new(); // of the current command
+    let mut out: Vec<(Points, bool)> = Vec::new();
+    let (mut at, mut before) = ((0.0, 0.0), (0.0, 0.0)); // the pen, and the last curve's handle
+    let mut run = |command: char, n: &[f64]| {
+        let mut n = n.to_vec();
+        if command == 'Z' {
+            if let Some(last) = out.last_mut() {
+                last.1 = true;
+                at = last.0.first().copied().unwrap_or(at);
+            }
+        }
+        while !n.is_empty() {
+            let take = match command { 'H' | 'V' => 1, 'C' => 6, 'S' => 4, _ => 2 }.min(n.len());
+            let p: Vec<f64> = n.drain(..take).collect();
+            if command == 'M' {
+                out.push((vec![(p[0], p[1])], false));
+                (at, before) = ((p[0], p[1]), (p[0], p[1]));
+                continue;
+            }
+            let line = &mut out.last_mut().expect("a path starts with M").0;
+            match command {
+                'C' | 'S' => {
+                    let (a, rest) = if command == 'C' { ((p[0], p[1]), &p[2..]) } else { ((2.0 * at.0 - before.0, 2.0 * at.1 - before.1), &p[..]) };
+                    let (b, end) = ((rest[0], rest[1]), (rest[2], rest[3]));
+                    for i in 1..=12 {
+                        let t = i as f64 / 12.0;
+                        let u = 1.0 - t;
+                        let mix = |s: f64, a: f64, b: f64, e: f64| u * u * u * s + 3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t * e;
+                        line.push((mix(at.0, a.0, b.0, end.0), mix(at.1, a.1, b.1, end.1)));
+                    }
+                    (at, before) = (end, b);
+                }
+                _ => {
+                    at = match command { 'H' => (p[0], at.1), 'V' => (at.0, p[0]), _ => (p[0], p[1]) };
+                    before = at;
+                    line.push(at);
+                }
+            }
+        }
+    };
+    let (mut command, mut word) = (' ', String::new());
+    for letter in drawing.chars().chain(['Z']) {
+        if letter.is_ascii_digit() || letter == '.' || (letter == '-' && word.is_empty()) {
+            word.push(letter);
+            continue;
+        }
+        if !word.is_empty() {
+            numbers.push(word.parse().expect("a number"));
+            word.clear();
+        }
+        if letter == '-' {
+            word.push(letter);
+        } else if letter.is_ascii_uppercase() {
+            if command != ' ' {
+                run(command, &numbers);
+                numbers.clear();
+            }
+            command = letter;
+        }
+    }
+    out.iter_mut().for_each(|(points, _)| points.iter_mut().for_each(|p| *p = (to.x + p.0 * to.kx, to.y + p.1 * to.ky)));
+    out
+}
+
 pub struct Shadow {
     key: (u64, u64, u64),
     size: usize, // of the corner kept, whose last row and column repeat along the sides
@@ -142,6 +400,7 @@ pub struct Canvas<'a> {
     pub lcd: bool, // text may use the screen's colour stripes
     pub(super) clip: (i32, i32, i32, i32),
     round: Option<Shape>,
+    hole: Option<(i32, i32, i32, i32)>, // left alone by large fills, because it is painted over anyway
     pub shadows: &'a mut Vec<Shadow>,
 }
 
@@ -155,7 +414,7 @@ pub fn over(under: u32, c: [u32; 3], a: u32) -> u32 {
 impl<'a> Canvas<'a> {
     pub fn new(pixels: &'a mut [u32], width: i32, height: i32, scale: f64, shadows: &'a mut Vec<Shadow>) -> Self {
         assert!(pixels.len() >= (width * height) as usize);
-        Canvas { pixels, width, height, scale, dx: 0.0, dy: 0.0, alpha: 1.0, lcd: false, clip: (0, 0, width, height), round: None, shadows }
+        Canvas { pixels, width, height, scale, dx: 0.0, dy: 0.0, alpha: 1.0, lcd: false, clip: (0, 0, width, height), round: None, hole: None, shadows }
     }
 
     pub fn clear(&mut self, value: u32) {
@@ -245,6 +504,203 @@ impl<'a> Canvas<'a> {
         self.shape(b.grow(1.0), 1e6, color, |x, y| shape.cover(x, y));
     }
 
+    /// Runs without painting what lies well inside the box.
+    pub fn around(&mut self, b: Rect, paint: impl FnOnce(&mut Self)) {
+        let b = self.snap(b);
+        self.hole = Some((b.x as i32, b.y as i32, b.right() as i32, b.bottom() as i32));
+        paint(self);
+        self.hole = None;
+    }
+
+    /// Fills a shape with any paint. `cover` says how much of each pixel in a row belongs to it.
+    fn spread(&mut self, b: Rect, on: Rect, paint: &Paint, grain: Option<&Grain>, mut cover: impl FnMut(i32, i32, &mut [f32])) {
+        let (left, top) = ((b.x.floor() as i32).max(self.clip.0), (b.y.floor() as i32).max(self.clip.1));
+        let (right, bottom) = ((b.right().ceil() as i32).min(self.clip.2), (b.bottom().ceil() as i32).min(self.clip.3));
+        let alpha = if let Paint::Flat(color) = paint { color.a } else { 1.0 };
+        let strength = alpha * self.alpha as f32 * 255.0;
+        if left >= right || top >= bottom || strength < 0.5 {
+            return;
+        }
+        let shade = Shade::new(paint, on);
+        let grain = grain.map(|g| (g.tile(self.scale), whole(g.color)));
+        let mut covered = vec![0f32; (right - left) as usize];
+        let mut places = Vec::new();
+        for y in top..bottom {
+            covered.fill(0.0);
+            cover(y, left, &mut covered);
+            let row = (y * self.width) as usize;
+            let same = shade.same_along_a_row().then(|| if shade.flat { shade.steps[0] } else { shade.step(left, y) });
+            let hole = self.hole.filter(|h| y >= h.1 && y < h.3).map_or((right, right), |h| (h.0.max(left), h.2));
+            let mut x = left;
+            while x < right {
+                if x >= hole.0 && x < hole.1 {
+                    x = hole.1;
+                    continue;
+                }
+                let v = covered[(x - left) as usize];
+                // Most of it is covered whole, and then needs no mixing with what is under it.
+                if v >= 1.0 && strength >= 255.0 && self.round.is_none() {
+                    let end = if x < hole.0 { hole.0.min(right) } else { right };
+                    let long = covered[(x - left) as usize..(end - left) as usize].iter().take_while(|v| **v >= 1.0).count();
+                    let line = &mut self.pixels[row + x as usize..row + x as usize + long];
+                    shade.run(line, x, y, same, grain.as_ref().map(|(tile, ink)| (tile.as_slice(), *ink)), &mut places);
+                    x += long as i32;
+                    continue;
+                }
+                let v = v * self.round.map_or(1.0, |round| round.cover(x, y));
+                let a = (v * strength + 0.5) as u32;
+                if a > 0 {
+                    let mut one = [0u32];
+                    shade.run(&mut one, x, y, same, grain.as_ref().map(|(tile, ink)| (tile.as_slice(), *ink)), &mut places);
+                    let p = &mut self.pixels[row + x as usize];
+                    *p = if a >= 255 { one[0] } else { over(*p, [one[0] >> 16 & 255, one[0] >> 8 & 255, one[0] & 255], a) };
+                }
+                x += 1;
+            }
+        }
+    }
+
+    /// A box with round corners, filled with any paint.
+    pub fn paint(&mut self, b: Rect, r: f64, paint: &Paint, grain: Option<&Grain>) {
+        let b = self.snap(b);
+        let shape = Shape::new(b, r * self.scale);
+        let (from, to) = ((b.x as f32 + shape.r).ceil() as i32 + 1, (b.right() as f32 - shape.r).floor() as i32 - 1);
+        self.spread(b, b, paint, grain, |y, left, row| {
+            let middle = shape.cover((from + to) / 2, y);
+            for (i, v) in row.iter_mut().enumerate() {
+                let x = left + i as i32;
+                *v = if x >= from && x < to { middle } else { shape.cover(x, y) };
+            }
+        });
+    }
+
+    fn real(&self, p: (f64, f64)) -> (f64, f64) {
+        ((p.0 + self.dx) * self.scale, (p.1 + self.dy) * self.scale)
+    }
+
+    /// Fills the space inside closed lines, given in real pixels.
+    fn inside(&mut self, paths: &[Points], paint: &Paint, grain: Option<&Grain>) {
+        let all = || paths.iter().flatten();
+        let (x0, x1) = (all().fold(f64::MAX, |m, p| m.min(p.0)), all().fold(f64::MIN, |m, p| m.max(p.0)));
+        let (y0, y1) = (all().fold(f64::MAX, |m, p| m.min(p.1)), all().fold(f64::MIN, |m, p| m.max(p.1)));
+        if x0 > x1 {
+            return;
+        }
+        let b = rect(x0, y0, x1 - x0, y1 - y0);
+        let mut sides: Vec<((f64, f64), (f64, f64))> = paths.iter().flat_map(|p| p.iter().copied().zip(p.iter().copied().cycle().skip(1))).filter(|(a, b)| a.1 != b.1).collect();
+        sides.sort_by(|a, b| a.0.1.min(a.1.1).total_cmp(&b.0.1.min(b.1.1)));
+        let (mut later, mut near) = (0, Vec::new()); // rows come from the top down, so only the sides around the current one matter
+        let (mut sums, mut touched) = (Vec::new(), Vec::new());
+        self.spread(b, b, paint, grain, |y, left, row| {
+            // Each side adds what lies to its right, up or down. Added up along the row, only the inside is left.
+            sums.resize(row.len() + 2, 0f64);
+            let (top, bottom) = (y as f64, y as f64 + 1.0);
+            while later < sides.len() && sides[later].0.1.min(sides[later].1.1) < bottom {
+                near.push(sides[later]);
+                later += 1;
+            }
+            near.retain(|(a, b)| a.1.max(b.1) > top);
+            for &(a, b) in &near {
+                let (up, a, b) = if a.1 < b.1 { (1.0, a, b) } else { (-1.0, b, a) };
+                let (from, to) = (a.1.max(top), b.1.min(bottom));
+                if from >= to {
+                    continue;
+                }
+                let slope = (b.0 - a.0) / (b.1 - a.1);
+                let ends = (a.0 + (from - a.1) * slope - left as f64, a.0 + (to - a.1) * slope - left as f64);
+                let (low, high) = (ends.0.min(ends.1), ends.0.max(ends.1));
+                let whole = (to - from) * up;
+                let mut x = low;
+                loop {
+                    let next = (x.floor() + 1.0).min(high);
+                    let part = if high > low { (next - x) / (high - low) * whole } else { whole };
+                    let middle = ((x + next) / 2.0).clamp(0.0, row.len() as f64);
+                    let cell = middle.floor();
+                    sums[cell as usize] += part * (1.0 - (middle - cell));
+                    sums[cell as usize + 1] += part * (middle - cell);
+                    touched.extend([cell as usize, cell as usize + 1]);
+                    x = next;
+                    if x >= high {
+                        break;
+                    }
+                }
+            }
+            // Between the places where something was added, a row looks the same all along.
+            touched.sort_unstable();
+            touched.dedup();
+            let mut sum = 0.0;
+            for (i, at) in touched.iter().enumerate() {
+                sum += std::mem::take(&mut sums[*at]);
+                let end = touched.get(i + 1).copied().unwrap_or(row.len()).min(row.len());
+                if *at < end {
+                    row[*at..end].fill(if sum.abs() > 0.9999 { 1.0 } else { sum.abs() as f32 });
+                }
+            }
+            touched.clear();
+        });
+    }
+
+    /// Fills a drawing written in SVG's path language.
+    pub fn draw(&mut self, drawing: &str, to: Place, paint: &Paint) {
+        let paths: Vec<Points> = trace(drawing, to).into_iter().map(|(points, _)| points.into_iter().map(|p| self.real(p)).collect()).collect();
+        self.inside(&paths, paint, None);
+    }
+
+    /// Draws along its lines instead, with round ends.
+    pub fn draw_line(&mut self, drawing: &str, to: Place, width: f64, color: Color) {
+        let paths: Vec<Points> = trace(drawing, to).into_iter().map(|(mut points, closed)| {
+            if closed { points.push(points[0]) }
+            points
+        }).collect();
+        self.strokes(&paths.iter().map(Vec::as_slice).collect::<Vec<_>>(), width, color);
+    }
+
+    pub fn shape_of(&mut self, points: &[(f64, f64)], paint: &Paint, grain: Option<&Grain>) {
+        let points = points.iter().map(|p| self.real(*p)).collect();
+        self.inside(&[points], paint, grain);
+    }
+
+    /// A box with its corners cut off.
+    pub fn cut(&mut self, b: Rect, by: f64, paint: &Paint, grain: Option<&Grain>) {
+        let b = self.snap(b);
+        let n = (by * self.scale).round();
+        let (l, t, r, d) = (b.x, b.y, b.right(), b.bottom());
+        self.inside(&[vec![(l + n, t), (r - n, t), (r, t + n), (r, d - n), (r - n, d), (l + n, d), (l, d - n), (l, t + n)]], paint, grain);
+    }
+
+    /// A thin circle. With `dots` it is made of that many dots.
+    pub fn circle(&mut self, x: f64, y: f64, r: f64, width: f64, dots: Option<u32>, color: Color) {
+        let ((cx, cy), r, half) = (self.real((x, y)), (r * self.scale) as f32, (width * self.scale / 2.0) as f32);
+        let (cx, cy) = (cx as f32, cy as f32);
+        let reach = half + 1.0;
+        let cover = |x: i32, y: i32| {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let off = (dx * dx + dy * dy).sqrt() - r;
+            if off.abs() > half + 0.5 {
+                return 0.0;
+            }
+            let along = dots.map_or(0.0, |dots| {
+                let part = std::f32::consts::TAU / dots as f32;
+                let angle = dy.atan2(dx) / part;
+                (angle - angle.round()) * part * r
+            });
+            (half - off.hypot(along) + 0.5).clamp(0.0, 1.0)
+        };
+        // Each row crosses the line at most twice, so only those two places are looked at.
+        for y in ((cy - r - reach).floor() as i32).max(self.clip.1)..((cy + r + reach).ceil() as i32).min(self.clip.3) {
+            let dy = (y as f32 + 0.5 - cy).abs();
+            let chord = |r: f32| (r * r - dy * dy).max(0.0).sqrt();
+            let (far, near) = (chord(r + reach) + 1.0, chord((r - reach).max(0.0)) - 1.0);
+            let mut part = |from: f32, to: f32| self.shape(rect(from.floor() as f64, y as f64, (to.ceil() - from.floor()) as f64, 1.0), 1e6, color, cover);
+            if near <= 1.0 {
+                part(cx - far, cx + far);
+            } else {
+                part(cx - far, cx - near);
+                part(cx + near, cx + far);
+            }
+        }
+    }
+
     /// Joined lines with round ends.
     pub fn lines(&mut self, points: &[(f64, f64)], width: f64, color: Color) {
         self.strokes(&[points], width, color);
@@ -292,6 +748,7 @@ impl<'a> Canvas<'a> {
         let middle = (top + size).max(inside.y as i32)..(bottom - size).min(inside.bottom() as i32); // these rows are all alike
         let mut like: Option<usize> = None;
         let (from, to) = (left.max(self.clip.0) as usize, right.min(self.clip.2) as usize);
+        let straight = ((own.cx - own.hw + own.r).ceil() as i32 + 1).max(left + size)..((own.cx + own.hw - own.r).floor() as i32 - 1).min(right - size); // so are these columns
         let empty = self.clip == (0, 0, self.width, self.height); // nothing is painted yet, so a row can be copied whole
         for y in top.max(self.clip.1)..bottom.min(self.clip.3) {
             let row = (y * self.width) as usize;
@@ -312,11 +769,17 @@ impl<'a> Canvas<'a> {
                 }
                 let v = shadow[(sy * size + (x - left).min(right - 1 - x).min(size - 1)) as usize] as f32;
                 let a = (v * strength * (1.0 - own.cover(x, y)) + 0.5) as u32;
+                let end = if straight.contains(&x) && !deep { straight.end.min(self.clip.2) } else { x + 1 };
                 if a > 0 {
-                    let p = &mut self.pixels[(y * self.width + x) as usize];
-                    *p = over(*p, c, a.min(255));
+                    let line = &mut self.pixels[row + x as usize..row + end as usize];
+                    let first = line[0];
+                    if line.iter().all(|p| *p == first) {
+                        line.fill(over(first, c, a.min(255)));
+                    } else {
+                        line.iter_mut().for_each(|p| *p = over(*p, c, a.min(255)));
+                    }
                 }
-                x += 1;
+                x = end;
             }
         }
         self.shadows[at].corner = shadow;
@@ -339,6 +802,29 @@ mod tests {
         let at = |x: usize, y: usize| pixels[y * 100 + x];
         assert_eq!((at(40, 30), at(40, 10), at(10, 30), at(69, 30), at(70, 30)), (0xFF102030, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0));
         assert_eq!((at(10, 10), at(45, 65), at(55, 65), at(90, 40), at(85, 70)), (0, 0x80800000, 0, 0xFF00FF00, 0xFF0000FF));
+    }
+
+    #[test]
+    fn paints_drawings_and_gradients() {
+        const DOWN: Stops = &[(0.0, rgb(0x000000)), (0.5, rgb(0x640000)), (1.0, rgb(0xC80000))];
+        let (mut pixels, mut shadows) = (vec![0u32; 100 * 100], Vec::new());
+        let mut c = Canvas::new(&mut pixels, 100, 100, 1.0, &mut shadows);
+        c.paint(rect(0.0, 0.0, 20.0, 100.0), 0.0, &Paint::Slant(180.0, DOWN), None);
+        c.draw("M30 10H50V30H30ZM40 50L50 60L40 70L30 60Z", place(0.0, 0.0, 1.0), &Paint::Flat(rgb(0x00FF00)));
+        c.draw("M10 0C10 5.5 5.5 10 0 10S-10 5.5 -10 0S-5.5 -10 0 -10S10 -5.5 10 0Z", place(75.0, 25.0, 1.5), &Paint::Flat(rgb(0x0000FF)));
+        c.cut(rect(60.0, 60.0, 30.0, 30.0), 10.0, &Paint::Flat(rgb(0xFFFFFF)), None);
+        c.around(rect(35.0, 80.0, 5.0, 10.0), |c| c.paint(rect(30.0, 80.0, 20.0, 10.0), 0.0, &Paint::Flat(rgb(0xFFFFFF)), None));
+        c.circle(50.5, 50.5, 48.0, 2.0, None, rgb(0xFF00FF));
+        let at = |x: usize, y: usize| pixels[y * 100 + x];
+        assert!((at(10, 50) >> 16 & 255).abs_diff(100) <= 1 && at(10, 99) >> 16 & 255 > 195 && at(2, 20) == at(10, 20));
+        assert_eq!((at(30, 10), at(49, 29), at(50, 20), at(40, 60), at(31, 51)), (0xFF00FF00, 0xFF00FF00, 0, 0xFF00FF00, 0));
+        assert_eq!((at(75, 25), at(62, 25), at(75, 38), at(88, 12)), (0xFF0000FF, 0xFF0000FF, 0xFF0000FF, 0));
+        assert_eq!((at(61, 61), at(75, 61), at(89, 75), at(65, 65) >> 24), (0, 0xFFFFFFFF, 0xFFFFFFFF, 128));
+        assert_eq!((at(32, 85), at(37, 85), at(45, 85), at(50, 2)), (0xFFFFFFFF, 0, 0xFFFFFFFF, 0xFFFF00FF));
+        let grain = Grain { color: rgb(0xFFFFFF), strength: 0.5, across: 0.1, down: 0.1, seed: 3 };
+        let tile = grain.tile(1.0);
+        let mean = tile.iter().map(|v| *v as f64).sum::<f64>() / tile.len() as f64;
+        assert!(mean > 5.0 && mean < 30.0 && tile.iter().any(|v| *v == 0), "{mean}");
     }
 
     #[test]

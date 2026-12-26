@@ -39,7 +39,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: AskClaudeSetup
-          path: dist/AskClaudeSetup.exe
+          name: SagestoneSetup
+          path: dist/SagestoneSetup.exe
       - if: failure()
         run: Get-Content dist\setup.log -Tail 60 -ErrorAction SilentlyContinue

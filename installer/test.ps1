@@ -16,7 +16,7 @@ $exe = "$app\ask-claude.exe"
 $addon = 'C:\World of Warcraft\_forever_\Interface\AddOns\AskClaude'
 $version = ([regex]'(?m)^version = "([0-9.]+)"').Match((Get-Content app\Cargo.toml -Raw)).Groups[1].Value
 New-Item -ItemType Directory -Force 'C:\World of Warcraft\_forever_\Interface\AddOns' | Out-Null
-$desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ask Claude.lnk'
+$desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Sagestone.lnk'
 function Running { @(Get-Process ask-claude -ErrorAction SilentlyContinue).Count -gt 0 }
 function Current { (Test-Path "$addon\AskClaude.toc") -and ((Get-Content "$addon\AskClaude.toc" -Raw) -match "## Version: $([regex]::Escape($version))") }
 
@@ -46,6 +46,7 @@ Wait-For 'the addon is updated' { Current }
 Check 'settings are kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
 Check 'the shortcut opens the new app' ($link.TargetPath -eq $exe)
+Check 'the shortcut with the old name is gone' (-not (Test-Path ($desktop -replace 'Sagestone', 'Ask Claude')))
 
 # From the last released version with a web engine, while that is running.
 Stop-Process -Name ask-claude -Force
@@ -61,7 +62,7 @@ Wait-For 'the addon is updated from 0.9.0' { Current }
 Check 'settings are still kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
 
 # Its own update, while it is running.
-Setup 'dist\AskClaudeSetup.exe' '/RELAUNCH=1'
+Setup 'dist\SagestoneSetup.exe' '/RELAUNCH=1'
 Wait-For 'it opens again after an update' { Running }
 Start-Sleep 5
 Stop-Process -Name ask-claude -Force

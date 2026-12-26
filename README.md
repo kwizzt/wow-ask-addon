@@ -1,18 +1,19 @@
-# WoW Ask Addon
+# <img src="app/icons/icon.png" width="40" align="top" alt=""> Sagestone
 
 An unofficial World of Warcraft: Forever addon for asking Claude about items, quests and gear, with a Windows app that shows the answers over the game. Not made or endorsed by Anthropic or Blizzard.
 
 - Compares an item with each of your saved equipment sets
 - Checks whether a leftover quest item is still needed (uses Questie's data)
 - Can include bags and banks, your alts' too (uses Baganator's data)
+- Comes in five themes: Midnight, Gilded, Parchment, Arcane and Forge
 
 ## Set up (Windows)
 
-1. Close World of Warcraft, then download and run [AskClaudeSetup.exe](https://github.com/kwizzt/wow-ask-addon/releases/latest/download/AskClaudeSetup.exe).
-2. **Ask Claude** opens. It puts the addon into WoW by itself. If it asks, press **Install** to get Claude Code, then **Sign in**. You need a Claude plan that includes Claude Code.
-3. Start WoW in windowed or windowed fullscreen, and set your key under **Options > Keybindings > Ask Claude**.
+1. Close World of Warcraft, then download and run [SagestoneSetup.exe](https://github.com/kwizzt/wow-ask-addon/releases/latest/download/SagestoneSetup.exe).
+2. **Sagestone** opens. It puts the addon into WoW by itself. If it asks, press **Install** to get Claude Code, then **Sign in**. You need a Claude plan that includes Claude Code.
+3. Start WoW in windowed or windowed fullscreen, and set your key under **Options > Keybindings > Sagestone**.
 
-After that the app waits by the clock. Click its icon for settings and updates. To remove everything, uninstall **Ask Claude (unofficial)** in Windows settings.
+After that the app waits by the clock. Click its icon for settings, themes and updates. To remove everything, uninstall **Sagestone (unofficial)** in Windows settings.
 
 The app isn't signed, so Windows may warn about an unknown publisher (**More info > Run anyway**). If Smart App Control is on, it blocks the app completely.
 
@@ -36,3 +37,7 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 ## Build it
 
 `app` is the Windows app (Rust, which paints its own windows), `addon` is the WoW addon, and `installer` builds and tests the setup. Run `installer/build.ps1` on Windows with Rust and Inno Setup.
+
+It was called Ask Claude until version 0.13. Its folders and files keep that name, so updates, settings and keys carry over. In a release, `AskClaudeSetup.exe` is the same file as `SagestoneSetup.exe`, for updating from older versions.
+
+The themes use changed copies of free fonts: see [FONTS.txt](app/fonts/FONTS.txt).

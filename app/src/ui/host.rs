@@ -2,7 +2,7 @@
 //!
 //! Windows can call back in the middle of our own calls. So its messages are only noted down here, and dealt with
 //! one after another in `step`.
-use super::draw::{Canvas, Shadow};
+use super::draw::{Canvas, Rect, Shadow};
 use super::popup::Popup;
 use super::reader::{self, Reader};
 use super::settings::{self, Settings};
@@ -218,9 +218,9 @@ pub fn run(start: impl FnOnce(), act: impl Fn(Do) + 'static, task: impl Fn(Task)
         let make = |style: WINDOW_EX_STYLE, title: PCWSTR| {
             CreateWindowExW(style, w!("AskClaude"), title, WS_POPUP, 0, 0, 0, 0, None, None, Some(this.into()), None).expect("Windows makes a window")
         };
-        let hub = make(WS_EX_TOOLWINDOW, w!("Ask Claude hub"));
+        let hub = make(WS_EX_TOOLWINDOW, w!("Sagestone hub"));
         HUB.store(hub.0 as isize, Ordering::SeqCst);
-        let popup = make(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Ask Claude overlay"));
+        let popup = make(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Sagestone overlay"));
         POPUP.store(popup.0 as isize, Ordering::SeqCst);
         let scale = 1.0; // the real one is known when it is shown
         TASKS.with(|t| *t.borrow_mut() = Some(Rc::new(task)));
@@ -330,6 +330,7 @@ fn in_settings(run: impl FnOnce(&mut Settings, f64)) {
 
 /// Passes on what the app says, right away.
 pub fn tell(say: &Say) {
+    let before = beyond();
     with(|ui| {
         let now = ui.now();
         ui.popup.say(now, say);
@@ -339,6 +340,16 @@ pub fn tell(say: &Say) {
             ui.settings_wake = Next::Frame;
         }
     });
+    let after = beyond();
+    if before != after && with(|ui| ui.shown).unwrap_or(false) {
+        // Another theme: its frame may need more room, but the popup stays in its place.
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(hwnd(popup_handle()), &mut r);
+            let (x, y) = (r.left + before.0 - after.0, r.top + before.1 - after.1);
+            let _ = SetWindowPos(hwnd(popup_handle()), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
 }
 
 /// Deals with everything noted down since, moves the windows on, and says how long nothing will happen.
@@ -436,7 +447,10 @@ fn read_out() {
     let Some(states) = with(|ui| {
         let mut states: Vec<(HWND, Vec<Node>, Option<Id>, f64)> = Vec::new();
         if ui.shown {
-            states.push((ui.popup_on.window, ui.popup.nodes.clone(), ui.popup.focus(), ui.popup_on.scale));
+            let mut nodes = ui.popup.nodes.clone();
+            let room = ui.popup.frame_room();
+            nodes.iter_mut().for_each(|n| (n.area.x, n.area.y) = (n.area.x + room.side, n.area.y + room.top));
+            states.push((ui.popup_on.window, nodes, ui.popup.focus(), ui.popup_on.scale));
         }
         if let Some((s, on)) = &ui.settings {
             states.push((on.window, s.nodes.clone(), s.focus(), on.scale));
@@ -455,13 +469,24 @@ fn read_out() {
 
 // ---- the popup's window ----
 
+/// How much further left and up the window starts because of the theme's frame, in real pixels. Places that are
+/// remembered leave this out, so the popup stays where it is when you pick another theme.
+fn beyond() -> (i32, i32) {
+    with(|ui| {
+        let (room, s) = (ui.popup.frame_room(), ui.popup_on.scale);
+        ((room.side * s).round() as i32, (room.top * s).round() as i32)
+    }).unwrap_or_default()
+}
+
 /// Shows the popup at a place, on top, while the game keeps the keyboard.
 pub fn show_popup(x: i32, y: i32) {
     let window = hwnd(popup_handle());
     unsafe {
         let _ = SetWindowPos(window, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        with(|ui| ui.set_popup_scale(crate::win::scale_at(x + 200, y + 40)));
+        let (dx, dy) = beyond();
+        let (x, y) = (x - dx, y - dy);
         with(|ui| {
-            ui.set_popup_scale(crate::win::scale_at(x + 200, y + 40));
             ui.shown = true;
             ui.wake = Next::Frame;
             let now = ui.now();
@@ -514,7 +539,7 @@ fn open_settings() {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY), &mut info);
         let area = info.rcWork;
-        let Ok(window) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("AskClaude"), w!("Ask Claude"), style, area.left + 40, area.top + 40, 400, 400,
+        let Ok(window) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("AskClaude"), w!("Sagestone"), style, area.left + 40, area.top + 40, 400, 400,
                                          None, None, Some(this.into()), None) else { return };
         let scale = scale_of(window);
         let mut r = RECT { left: 0, top: 0, right: (settings::SIZE.0 * scale) as i32, bottom: (settings::SIZE.1 * scale) as i32 };
@@ -558,7 +583,7 @@ fn tray(what: NOTIFY_ICON_MESSAGE, paused: bool) {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd(HUB.load(Ordering::SeqCst)), uID: 1,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP, uCallbackMessage: TRAY, hIcon: icon, ..Default::default()
         };
-        for (to, from) in data.szTip.iter_mut().zip(if paused { "Ask Claude (paused)" } else { "Ask Claude" }.encode_utf16()) {
+        for (to, from) in data.szTip.iter_mut().zip(if paused { "Sagestone (paused)" } else { "Sagestone" }.encode_utf16()) {
             *to = from;
         }
         // Changed if it is there, added if it isn't: the taskbar can restart, or not be ready yet at sign-in.
@@ -778,7 +803,10 @@ unsafe extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM)
 
 /// Puts the small window of a typing helper, as for Chinese or Japanese, where the caret is.
 fn place_typing_help(window: HWND) {
-    let Some(Some((caret, scale))) = with(|ui| ui.popup.caret().map(|c| (c, ui.popup_on.scale))) else { return };
+    let Some(Some((caret, scale))) = with(|ui| ui.popup.caret().map(|c| {
+        let room = ui.popup.frame_room();
+        (Rect { x: c.x + room.side, y: c.y + room.top, ..c }, ui.popup_on.scale)
+    })) else { return };
     unsafe {
         let context = ImmGetContext(window);
         if context.is_invalid() {
@@ -828,6 +856,7 @@ fn hear_out(window: HWND, what: Heard) {
             if popup && drag(&input) {
                 return;
             }
+            let input = if popup { inner(input) } else { input };
             let text = with(|ui| {
                 let now = ui.now();
                 if popup { ui.wake = Next::Frame } else { ui.settings_wake = Next::Frame }
@@ -852,12 +881,25 @@ fn hear_out(window: HWND, what: Heard) {
     }
 }
 
+/// From a place in the popup's window to one in the popup itself, whose frame can need room before it.
+fn inner(input: Input) -> Input {
+    let room = with(|ui| ui.popup.frame_room()).unwrap_or_default();
+    let at = |x: f64, y: f64| (x - room.side, y - room.top);
+    match input {
+        Input::Down { x, y, times, shift } => { let (x, y) = at(x, y); Input::Down { x, y, times, shift } }
+        Input::Move { x, y } => { let (x, y) = at(x, y); Input::Move { x, y } }
+        Input::Up { x, y } => { let (x, y) = at(x, y); Input::Up { x, y } }
+        other => other,
+    }
+}
+
 /// The popup takes the scale of the screen that shows its top left part. That doesn't depend on the popup's own size,
 /// so it can't flip back and forth between two screens. While it is dragged it keeps the scale it had.
 fn settle_scale() {
     let mut r = RECT::default();
     let _ = unsafe { GetWindowRect(hwnd(popup_handle()), &mut r) };
-    let scale = crate::win::scale_at(r.left + 200, r.top + 40);
+    let (dx, dy) = beyond();
+    let scale = crate::win::scale_at(r.left + dx + 200, r.top + dy + 40);
     with(|ui| if ui.shown && ui.drag.is_none() { ui.set_popup_scale(scale) });
 }
 
@@ -879,9 +921,10 @@ fn drag(input: &Input) -> bool {
         Input::Up { .. } | Input::Cancel => {
             let (x, y) = follow();
             with(|ui| ui.drag = None);
+            let (dx, dy) = beyond(); // at the scale the popup had while it moved
             settle_scale();
             if (x, y) != (start.x, start.y) {
-                crate::app::moved(x, y);
+                crate::app::moved(x + dx, y + dy);
             }
             false
         }
@@ -908,8 +951,8 @@ fn grant(popup: bool, wish: Do) {
             let mut r = RECT::default();
             let _ = GetWindowRect(hwnd(popup_handle()), &mut r);
             with(|ui| {
-                let s = ui.popup_on.scale;
-                let mouse = POINT { x: r.left + (x * s).round() as i32, y: r.top + (y * s).round() as i32 };
+                let (s, room) = (ui.popup_on.scale, ui.popup.frame_room());
+                let mouse = POINT { x: r.left + ((x + room.side) * s).round() as i32, y: r.top + ((y + room.top) * s).round() as i32 };
                 ui.drag = Some((mouse, POINT { x: r.left, y: r.top }));
             });
         },

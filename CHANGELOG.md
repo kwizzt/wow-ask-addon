@@ -1,5 +1,11 @@
 # Changes
 
+## 0.13.0
+
+- The app and the addon are now called Sagestone, with a new icon. Your settings, your key and your popup's place are kept.
+- Themes for the popup and the settings: Gilded, Parchment, Arcane and Forge. Midnight is the look you had, and stays until you pick another one in the settings.
+- In the game, your key is now under Options > Keybindings > Sagestone, and /sagestone works like /claude.
+
 ## 0.12.0
 
 - The popup and the settings are now painted by the app itself instead of a web engine. They look and work the same, but need about 6 MB of memory instead of 100, and the program is a sixth of the size.

@@ -99,7 +99,7 @@ mod imp {
 
     pub fn retry(text: &str) -> bool {
         let kind = MB_RETRYCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND;
-        unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Ask Claude").as_ptr(), kind) == IDRETRY }
+        unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Sagestone").as_ptr(), kind) == IDRETRY }
     }
 
     /// Reads the clipboard only as far as the marker, and the rest only if the marker is there.
@@ -207,7 +207,7 @@ mod imp {
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
     pub fn starts_with_windows() -> bool {
-        registry(false, RUN, "Ask Claude").is_some()
+        registry(false, RUN, "Ask Claude").is_some() // the name it had first, so it stays one entry
     }
 
     /// The command to run at sign-in, or None to stop.

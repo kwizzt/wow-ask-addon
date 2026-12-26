@@ -8,6 +8,7 @@ pub mod popup;
 pub mod reader;
 pub mod settings;
 pub mod text;
+pub mod theme;
 pub mod view;
 
 use crate::{setup, update};
@@ -65,6 +66,7 @@ pub struct Status {
     pub version: String,
     pub model: String,
     pub effort: String,
+    pub theme: &'static str,
     pub keys: (u32, u32),
     pub moved: bool,
     pub paused: bool,

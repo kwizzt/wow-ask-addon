@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const REPO: &str = "kwizzt/wow-ask-addon";
-const FILE: &str = "AskClaudeSetup.exe";
+const FILE: &str = "SagestoneSetup.exe";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Update {
@@ -89,7 +89,7 @@ mod tests {
     fn only_newer_and_only_ours() {
         let release = |tag: &str, url: &str, digest: Value| json!({"tag_name": tag, "body": "- New", "assets": [
             {"name": "AskClaude.zip"}, {"name": FILE, "browser_download_url": url, "digest": digest}]});
-        let good = "https://github.com/kwizzt/wow-ask-addon/releases/download/v0.10.0/AskClaudeSetup.exe";
+        let good = "https://github.com/kwizzt/wow-ask-addon/releases/download/v0.10.0/SagestoneSetup.exe";
         assert_eq!(read(&release("v0.10.0", good, json!("sha256:ab")), "0.9.0").unwrap().version, "0.10.0");
         assert_eq!(read(&release("v0.9.0", good, json!("sha256:ab")), "0.9.0"), None);
         assert_eq!(read(&release("nightly", good, json!("sha256:ab")), "0.9.0"), None);

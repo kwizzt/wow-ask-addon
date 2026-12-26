@@ -1,4 +1,4 @@
-//! Ask Claude: answers questions copied from the WoW addon in a popup over the game.
+//! Sagestone: answers questions copied from the WoW addon in a popup over the game.
 #![cfg_attr(not(windows), allow(dead_code))] // elsewhere only the parts without windows can be tested
 #[cfg(windows)]
 mod app;
@@ -16,5 +16,5 @@ pub use app::run;
 
 #[cfg(not(windows))]
 pub fn run() {
-    println!("Ask Claude is a Windows app.");
+    println!("Sagestone is a Windows app.");
 }

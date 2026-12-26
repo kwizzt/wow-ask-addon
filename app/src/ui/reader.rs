@@ -36,7 +36,7 @@ fn number(id: Id) -> NodeId {
 
 fn tree(state: &State) -> TreeUpdate {
     let mut root = Node::new(Role::Window);
-    root.set_label("Ask Claude");
+    root.set_label("Sagestone");
     root.set_children(state.things.iter().map(|t| number(t.id)).collect::<Vec<_>>());
     let mut nodes = vec![(ROOT, root)];
     for t in &state.things {

@@ -1,7 +1,7 @@
 //! What the app does: hears a question copied in the game, asks Claude, and tells the popup and the settings.
 use crate::ui::host::{self, post, Task};
 use crate::ui::popup::{Item, WIDTH};
-use crate::ui::{Do, Say, Status};
+use crate::ui::{theme, Do, Say, Status};
 use crate::win::{Handle, Signal};
 use crate::{claude, protocol, setup, store, update, win};
 use serde_json::{json, Value};
@@ -261,7 +261,7 @@ pub fn status() -> Status {
     let paused = chat().paused;
     let around = around();
     Status {
-        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, keys: saved.keys, moved: saved.spot.is_some(),
+        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, keys: saved.keys, moved: saved.spot.is_some(),
         paused, startup: win::starts_with_windows(), addon: around.addon.clone(), update: around.update.clone(),
         shortcut_taken: around.shortcut_taken, updating: around.updating,
     }
@@ -283,7 +283,7 @@ pub fn tray_again() {
 
 fn choose(what: &str, value: Value) {
     match (what, &value) {
-        ("model" | "effort", Value::String(_)) => store::set(what, value),
+        ("model" | "effort" | "theme", Value::String(_)) => store::set(what, value),
         ("paused", Value::Bool(on)) => {
             chat().paused = *on;
             post(Task::Tray { paused: *on });
@@ -435,7 +435,7 @@ pub fn run() {
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
     while win::old_app_running() {
-        if !win::retry("The older Ask Claude app is open, and both would answer the same questions.\n\nClose it, then press Retry.") {
+        if !win::retry("The older app, Ask Claude, is open, and both would answer the same questions.\n\nClose it, then press Retry.") {
             return;
         }
     }

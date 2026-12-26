@@ -1,18 +1,7 @@
 //! What the popup and the settings window have in common: things you can point at, press or read.
-use super::draw::Rect;
-use super::draw::{rgb, Canvas, Color};
+use super::draw::{Canvas, Color, Rect};
 use super::text::{Fonts, Style, Text};
 use std::rc::Rc;
-
-pub const INK: Color = rgb(0xECEAF0);
-pub const SOFT: Color = rgb(0xB7B3C0);
-pub const LINE: Color = rgb(0x38353F);
-pub const EDGE: Color = rgb(0x57525F);
-pub const GO: Color = rgb(0x4FB8A5);
-pub const GO_OVER: Color = rgb(0x6BCBB9);
-pub const ON_GO: Color = rgb(0x10211D);
-pub const OVER: Color = rgb(0x34313A);
-pub const BAD: Color = rgb(0xF0A08A);
 
 pub const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -40,6 +29,7 @@ pub enum Id {
     Model(usize),
     Effort(usize),
     // the settings
+    Theme(usize),
     Version,
     Notes,
     Install,
@@ -226,15 +216,25 @@ pub fn centered(c: &mut Canvas, fonts: &mut Fonts, text: &Rc<Text>, b: Rect, col
 }
 
 /// A row of choices of which one is on.
-pub fn choices(c: &mut Canvas, fonts: &mut Fonts, nodes: &[Node], glow: &Glow, now: f64, r: f64, over: Color, style: Style) {
+pub fn choices(c: &mut Canvas, fonts: &mut Fonts, nodes: &[Node], glow: &Glow, now: f64, r: f64, over: Color) {
+    let t = fonts.theme;
     for n in nodes {
         if n.on {
-            c.fill(n.area, r, rgb(0x2C5A51));
+            t.on.draw(c, n.area, r, 0.0);
         } else {
-            c.fill(n.area, r, over.fade(glow.at(n.id, now)));
+            c.fill(n.area, t.on.round(r), over.fade(glow.at(n.id, now)));
         }
-        let text = fonts.text(&n.name, Style { bold: n.on, ..style }, None);
-        centered(c, fonts, &text, n.area, if n.on { rgb(0xFFFFFF) } else { rgb(0xCFCCD6) });
+        let text = fonts.text(&n.name, Style { bold: n.on || t.choice.bold, ..t.choice }, None);
+        centered(c, fonts, &text, n.area, if n.on { t.on_ink } else { t.off_ink });
+    }
+}
+
+/// A line between two parts.
+pub fn rule(c: &mut Canvas, t: &super::theme::Theme, x: f64, y: f64, wide: f64) {
+    let (tall, color, under) = t.rule;
+    c.fill(Rect { x, y, w: wide, h: tall }, 0.0, color);
+    if let Some(under) = under {
+        c.fill(Rect { x, y: y + tall, w: wide, h: 1.0 }, 0.0, under);
     }
 }
 
@@ -244,6 +244,6 @@ pub fn share(b: Rect, count: usize, gap: f64) -> impl Iterator<Item = Rect> {
     (0..count).map(move |i| Rect { x: b.x + i as f64 * (each + gap), w: each, ..b })
 }
 
-pub fn ring(c: &mut Canvas, b: Rect, r: f64, gap: f64) {
-    c.border(b.grow(gap + 2.0), r + gap + 2.0, 2.0, GO);
+pub fn ring(c: &mut Canvas, b: Rect, r: f64, gap: f64, color: Color) {
+    c.border(b.grow(gap + 2.0), r + gap + 2.0, 2.0, color);
 }

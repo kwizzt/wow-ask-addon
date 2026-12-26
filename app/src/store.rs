@@ -3,6 +3,8 @@ use crate::protocol::{EFFORTS, MODELS};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+pub const THEMES: [&str; 5] = ["midnight", "gilded", "parchment", "arcane", "forge"];
+
 pub fn folder() -> PathBuf {
     let base = std::env::var_os(if cfg!(windows) { "LOCALAPPDATA" } else { "HOME" });
     base.map(PathBuf::from).unwrap_or_default().join("AskClaude")
@@ -12,6 +14,7 @@ pub fn folder() -> PathBuf {
 pub struct Settings {
     pub model: String,
     pub effort: String,
+    pub theme: String,
     pub keys: (u32, u32), // held keys (1 Alt, 2 Ctrl, 4 Shift) and the key itself
     pub spot: Option<(i32, i32)>,
 }
@@ -35,6 +38,7 @@ fn from(v: &Value) -> Settings {
     Settings {
         model: pick("model", &MODELS, "sonnet"),
         effort: pick("effort", &EFFORTS, "medium"),
+        theme: pick("theme", &THEMES, "midnight"),
         keys: keys.filter(|k| usable(*k)).unwrap_or((6, 0x20)), // Ctrl+Shift+Space
         spot: pair("spot").and_then(|(x, y)| Some((i32::try_from(x).ok()?, i32::try_from(y).ok()?))),
     }
@@ -69,5 +73,6 @@ mod tests {
         assert_eq!(from(&json!({"keys": [-1, 65], "spot": [1]})), usual);
         let mine = from(&json!({"model": "opus", "effort": "max", "keys": [0, 0x78], "spot": [-900, 40], "theme": "Dark"}));
         assert_eq!((mine.model.as_str(), mine.keys, mine.spot), ("opus", (0, 0x78), Some((-900, 40))));
+        assert_eq!((mine.theme.as_str(), from(&json!({"theme": "forge"})).theme.as_str()), ("midnight", "forge")); // "Dark" is from an older app
     }
 }

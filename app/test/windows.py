@@ -78,13 +78,13 @@ def front(title):
 
 
 def shown():
-    h = window("Ask Claude overlay")
+    h = window("Sagestone overlay")
     return bool(h) and bool(u.IsWindowVisible(ctypes.c_void_p(h)))
 
 
 def box():
     r = wintypes.RECT()
-    u.GetWindowRect(ctypes.c_void_p(window("Ask Claude overlay")), ctypes.byref(r))
+    u.GetWindowRect(ctypes.c_void_p(window("Sagestone overlay")), ctypes.byref(r))
     return r
 
 
@@ -129,16 +129,16 @@ u.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 0)  # this machine has an
 env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"], LOCALAPPDATA=work)
 copy("nothing yet")
 app = subprocess.Popen([sys.argv[1], "--hidden"], env=env)
-wait("the app starts", lambda: window("Ask Claude overlay"), 40)
+wait("the app starts", lambda: window("Sagestone overlay"), 40)
 time.sleep(4)
 assert not shown(), "the popup was showing at the start"
-assert not window("Ask Claude"), "the settings opened by themselves"
+assert not window("Sagestone"), "the settings opened by themselves"
 again = subprocess.Popen([sys.argv[1]], env=env)
 assert again.wait(20) == 0 and app.poll() is None, "a second copy should close itself"
-wait("starting it again opens the settings", lambda: window("Ask Claude"))
+wait("starting it again opens the settings", lambda: window("Sagestone"))
 time.sleep(3)
-u.PostMessageW(ctypes.c_void_p(window("Ask Claude")), 0x10, 0, 0)  # close
-wait("the settings close", lambda: not window("Ask Claude"))
+u.PostMessageW(ctypes.c_void_p(window("Sagestone")), 0x10, 0, 0)  # close
+wait("the settings close", lambda: not window("Sagestone"))
 assert app.poll() is None, "closing the settings ended the app"
 game = subprocess.Popen([sys.executable, "-c", GAME])
 wait("the game opens", lambda: window("World of Warcraft"))
@@ -168,7 +168,7 @@ tall = box().bottom - box().top
 print("ok    asks once, the game keeps the keyboard; popup is", box().right - box().left, "x", tall)
 
 click(box().left + 150, box().bottom - 62)
-wait("clicking lets you type", lambda: front("Ask Claude overlay"))
+wait("clicking lets you type", lambda: front("Sagestone overlay"))
 time.sleep(0.4)
 press(0x48), press(0x49), press(0x0D)
 wait("the typed question is asked", lambda: len(asked()) == 2)
@@ -182,7 +182,7 @@ print("ok    follow-up, growing, Esc")
 
 press(0x11, 0x10, 0x20)
 wait("the shortcut shows it", drawn, 5)
-wait("ready to type", lambda: front("Ask Claude overlay"), 3)
+wait("ready to type", lambda: front("Sagestone overlay"), 3)
 time.sleep(0.4)
 press(0x59), press(0x0D)
 wait("a question typed after the shortcut", lambda: len(asked()) == 3)

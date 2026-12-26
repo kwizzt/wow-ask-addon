@@ -1,5 +1,6 @@
 //! Text, laid out and drawn by DirectWrite, the text engine that comes with Windows.
-use super::draw::{over, rect, rgb, Canvas, Color, Rect};
+use super::draw::{over, rect, Canvas, Color, Rect};
+use super::theme::{Theme, THEMES};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -14,16 +15,21 @@ pub struct Style {
     pub size: f64,
     pub bold: bool,
     pub line: f64, // from one line to the next
+    pub fancy: bool, // in the theme's letters for names, not those for reading
 }
 
 pub const fn style(size: f64, bold: bool) -> Style {
-    Style { size, bold, line: size * LINE }
+    lined(size, bold, 1.45)
 }
 
-pub const BODY: Style = style(14.0, false);
-pub const STRONG: Style = style(14.0, true);
-pub const SMALL: Style = style(13.0, false);
-const LINE: f64 = 1.45;
+/// `line` is how many times its size a line is high.
+pub const fn lined(size: f64, bold: bool, line: f64) -> Style {
+    Style { size, bold, line: size * line, fancy: false }
+}
+
+pub const fn fancy(size: f64, line: f64) -> Style {
+    Style { size, bold: false, line: size * line, fancy: true }
+}
 
 struct Run {
     face: IDWriteFontFace,
@@ -154,13 +160,23 @@ impl std::hash::Hasher for Quick {
 }
 
 type GlyphKey = (usize, u32, u16, u8, bool);
-type TextKey = (String, u64, bool, u64, u64);
+type TextKey = (String, u64, bool, u64, u64, bool);
+
+/// A family of letters, from Windows or from a theme.
+#[derive(Clone)]
+struct Family {
+    name: Vec<u16>,
+    of: IDWriteFontCollection,
+}
 
 pub struct Fonts {
     factory: IDWriteFactory2,
-    family: Vec<u16>,
+    pub theme: &'static Theme,
+    usual: Family,
+    reading: Family,
+    fancy: Family,
     pub scale: f64,
-    formats: HashMap<(u64, bool, u64, u64), (IDWriteTextFormat, f64)>,
+    formats: HashMap<(u64, bool, u64, u64, bool), (IDWriteTextFormat, f64)>,
     texts: HashMap<TextKey, (Rc<Text>, bool)>, // whether it was used lately
     masks: HashMap<GlyphKey, Mask, std::hash::BuildHasherDefault<Quick>>,
     faces: HashMap<usize, IDWriteFontFace>, // kept, so an address always means the same font
@@ -190,20 +206,61 @@ fn contrast(light: u8) -> [u8; 256] {
     })
 }
 
+unsafe fn has(all: &IDWriteFontCollection, name: &str) -> bool {
+    let (mut at, mut found) = (0, BOOL(0));
+    all.FindFamilyName(PCWSTR(wide(name).as_ptr()), &mut at, &mut found).is_ok() && found.as_bool()
+}
+
+/// The fonts a theme brings along, read from this program itself. Each theme's are only loaded once.
+unsafe fn own_fonts(factory: &IDWriteFactory2, theme: &'static Theme) -> Result<IDWriteFontCollection> {
+    thread_local!(static LOADED: RefCell<HashMap<&'static str, IDWriteFontCollection>> = RefCell::new(HashMap::new()));
+    if let Some(fonts) = LOADED.with(|l| l.borrow().get(theme.key).cloned()) {
+        return Ok(fonts);
+    }
+    let factory: IDWriteFactory5 = factory.cast()?; // since Windows 10's 2017 update
+    thread_local!(static LOADER: RefCell<Option<IDWriteInMemoryFontFileLoader>> = const { RefCell::new(None) });
+    let ready = LOADER.with(|l| l.borrow().clone());
+    let loader = match ready {
+        Some(loader) => loader,
+        None => {
+            let loader = factory.CreateInMemoryFontFileLoader()?;
+            factory.RegisterFontFileLoader(&loader)?;
+            LOADER.with(|l| *l.borrow_mut() = Some(loader.clone()));
+            loader
+        }
+    };
+    let set = factory.CreateFontSetBuilder()?;
+    for data in theme.fonts {
+        let file = loader.CreateInMemoryFontFileReference(&factory, data.as_ptr().cast(), data.len() as u32, None)?;
+        set.AddFontFile(&file)?;
+    }
+    let fonts: IDWriteFontCollection = factory.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?.cast()?;
+    LOADED.with(|l| l.borrow_mut().insert(theme.key, fonts.clone()));
+    Ok(fonts)
+}
+
 impl Fonts {
     pub fn new(scale: f64) -> Result<Fonts> {
         unsafe {
             let factory: IDWriteFactory2 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let mut all = None;
             factory.GetSystemFontCollection(&mut all, false)?;
-            let there = |name: &str| {
-                let (mut at, mut found) = (0, BOOL(0));
-                all.as_ref().is_some_and(|all: &IDWriteFontCollection| all.FindFamilyName(PCWSTR(wide(name).as_ptr()), &mut at, &mut found).is_ok()) && found.as_bool()
-            };
-            let family = ["Segoe UI Variable Text", "Segoe UI", "Inter"].into_iter().find(|f| there(f)).unwrap_or("Arial");
-            Ok(Fonts { factory, family: wide(family), scale, formats: HashMap::new(), texts: HashMap::new(), masks: HashMap::default(),
+            let all: IDWriteFontCollection = all.ok_or(windows::core::Error::from(E_NOTIMPL))?;
+            let family = ["Segoe UI Variable Text", "Segoe UI", "Inter"].into_iter().find(|f| has(&all, f)).unwrap_or("Arial");
+            let usual = Family { name: wide(family), of: all };
+            Ok(Fonts { factory, theme: &THEMES[0], reading: usual.clone(), fancy: usual.clone(), usual, scale, formats: HashMap::new(), texts: HashMap::new(), masks: HashMap::default(),
                        faces: HashMap::new(), tables: HashMap::new() })
         }
+    }
+
+    /// Takes on a theme's letters. Without them, on a very old Windows, its colours still work with the usual ones.
+    pub fn dress(&mut self, theme: &'static Theme) {
+        self.theme = theme;
+        self.forget(self.scale);
+        let own = if theme.fonts.is_empty() { None } else { unsafe { own_fonts(&self.factory, theme) }.ok() };
+        let family = |name: &str| own.as_ref().filter(|of| unsafe { has(of, name) }).map(|of| Family { name: wide(name), of: of.clone() });
+        self.reading = family(theme.family).unwrap_or(self.usual.clone());
+        self.fancy = family(theme.fancy).unwrap_or(self.usual.clone());
     }
 
     /// Forgets everything drawn, for another screen scale or to give memory back.
@@ -223,23 +280,21 @@ impl Fonts {
     }
 
     unsafe fn format(&mut self, style: Style) -> Result<(IDWriteTextFormat, f64)> {
-        let key = (style.size.to_bits(), style.bold, style.line.to_bits(), self.scale.to_bits());
+        let key = (style.size.to_bits(), style.bold, style.line.to_bits(), self.scale.to_bits(), style.fancy);
         if let Some(format) = self.formats.get(&key) {
             return Ok(format.clone());
         }
         let size = (style.size * self.scale) as f32;
         let weight = if style.bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
-        let format = self.factory.CreateTextFormat(PCWSTR(self.family.as_ptr()), None, weight, DWRITE_FONT_STYLE_NORMAL,
+        let family = if style.fancy { &self.fancy } else { &self.reading };
+        let format = self.factory.CreateTextFormat(PCWSTR(family.name.as_ptr()), &family.of, weight, DWRITE_FONT_STYLE_NORMAL,
                                                    DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
         // The line box and where text stands in it, worked out the way browsers do.
-        let (mut all, mut at, mut found) = (None, 0, BOOL(0));
-        self.factory.GetSystemFontCollection(&mut all, false)?;
+        let (mut at, mut found) = (0, BOOL(0));
         let mut m = DWRITE_FONT_METRICS::default();
-        if let Some(all) = all {
-            all.FindFamilyName(PCWSTR(self.family.as_ptr()), &mut at, &mut found)?;
-            if found.as_bool() {
-                all.GetFontFamily(at)?.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?.GetMetrics(&mut m);
-            }
+        family.of.FindFamilyName(PCWSTR(family.name.as_ptr()), &mut at, &mut found)?;
+        if found.as_bool() {
+            family.of.GetFontFamily(at)?.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?.GetMetrics(&mut m);
         }
         let part = |units: u16| (units as f32 * size / m.designUnitsPerEm.max(1) as f32).round();
         let (up, down, line) = (part(m.ascent), part(m.descent), (style.line * self.scale) as f32);
@@ -257,7 +312,7 @@ impl Fonts {
 
     /// Lays text out, broken into lines that fit the width if there is one.
     pub fn text(&mut self, words: &str, style: Style, width: Option<f64>) -> Rc<Text> {
-        let key = (words.to_string(), style.size.to_bits(), style.bold, style.line.to_bits(), width.unwrap_or(-1.0).to_bits());
+        let key = (words.to_string(), style.size.to_bits(), style.bold, style.line.to_bits(), width.unwrap_or(-1.0).to_bits(), style.fancy);
         if let Some((text, used)) = self.texts.get_mut(&key) {
             *used = true;
             return text.clone();
@@ -448,5 +503,3 @@ impl Text {
     }
 }
 
-/// Behind chosen text.
-pub const CHOSEN: Color = rgb(0x0078D7);

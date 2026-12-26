@@ -1,7 +1,7 @@
 //! One line of text you can type in.
-use super::draw::{rect, Canvas, Color, Rect};
-use super::text::{Fonts, Text, BODY, CHOSEN};
-use super::view::{Held, Key, INK};
+use super::draw::{rect, Canvas, Rect};
+use super::text::{Fonts, Text};
+use super::view::{Held, Key};
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -112,7 +112,7 @@ impl Field {
     }
 
     fn laid_out(&self, fonts: &mut Fonts) -> Rc<Text> {
-        fonts.text(&self.words(), BODY, None)
+        fonts.text(&self.words(), fonts.theme.body, None)
     }
 
     fn step(&self, fonts: &mut Fonts, from: usize, back: bool) -> usize {
@@ -204,8 +204,8 @@ impl Field {
 
     /// Paints the text and gives back where the caret is.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&mut self, c: &mut Canvas, fonts: &mut Fonts, b: Rect, hint: &str, hint_color: Color, focused: bool, now: f64, blink: f64) -> Rect {
-        let text = self.laid_out(fonts);
+    pub fn paint(&mut self, c: &mut Canvas, fonts: &mut Fonts, b: Rect, hint: &str, focused: bool, now: f64, blink: f64) -> Rect {
+        let (text, t) = (self.laid_out(fonts), fonts.theme);
         let x = text.caret(self.caret);
         // Keeps the caret in view, and no empty space at the end.
         self.scroll = self.scroll.min(x).max(x - b.w).min((text.width - b.w).max(0.0)).max(0.0);
@@ -213,16 +213,16 @@ impl Field {
         let caret = rect(b.x + x - self.scroll, top + 1.0, 1.0, text.height - 2.0);
         c.clipped(rect(b.x - 0.5, b.y, b.w + 1.5, b.h), |c| {
             if self.text.is_empty() {
-                let hint = fonts.text(hint, BODY, None);
-                fonts.draw(c, &hint, b.x, top, hint_color);
+                let hint = fonts.text(hint, t.body, None);
+                fonts.draw(c, &hint, b.x, top, t.hint);
             }
             let (from, to) = self.chosen();
             for w in text.boxes(from, to) {
-                c.fill(rect(b.x + w.x - self.scroll, top, w.w, text.height), 0.0, if focused { CHOSEN } else { super::view::EDGE });
+                c.fill(rect(b.x + w.x - self.scroll, top, w.w, text.height), 0.0, t.chosen[usize::from(!focused)]);
             }
-            fonts.draw(c, &text, b.x - self.scroll, top, INK);
+            fonts.draw(c, &text, b.x - self.scroll, top, t.ink);
             if focused && from == to && (blink <= 0.0 || ((now - self.since) / blink) as i64 % 2 == 0) {
-                c.fill(caret, 0.0, INK);
+                c.fill(caret, 0.0, t.ink);
             }
         });
         caret
@@ -290,7 +290,7 @@ mod tests {
         let mut fonts = Fonts::new(1.0).unwrap();
         let (f, fonts) = (&mut Field::default(), &mut fonts);
         f.insert("one two three", false);
-        let width = |fonts: &mut Fonts, s: &str| fonts.text(s, BODY, None).width;
+        let width = |fonts: &mut Fonts, s: &str| fonts.text(s, fonts.theme.body, None).width;
         let x = width(fonts, "one tw");
         f.press(fonts, x, 2, false);
         assert_eq!(f.key(fonts, Key::Letter('C'), CTRL), Wish::Copy("two".into()));
