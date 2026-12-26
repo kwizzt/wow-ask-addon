@@ -298,8 +298,9 @@ impl Popup {
     fn read(&mut self, now: f64) {
         let Some(turn) = self.turns.last_mut() else { return };
         let words: String = turn.full[..turn.shown.min(turn.full.len())].iter().collect();
-        let (rows, rest) = answer::read(&words, turn.done);
-        if turn.done {
+        let whole = turn.done && turn.shown >= turn.full.len();
+        let (rows, rest) = answer::read(&words, whole);
+        if whole {
             turn.rows.truncate(rows.len());
         }
         for (i, row) in rows.into_iter().enumerate() {
@@ -1263,7 +1264,12 @@ mod tests {
             assert!(end < 60 || !t.seen().contains("Let me"), "{}", t.seen());
         }
         assert_eq!(t.p.title, "Answering");
-        t.answer(A);
+        t.ask("[x] upgrade", Some(("B", "")), true);
+        t.answer(A); // all at once
+        for _ in 0..40 {
+            t.wait(FRAME);
+            assert!(!t.seen().contains("VERDICT") && !t.seen().contains(" | "), "{}", t.seen());
+        }
         t.wait(700.0);
         assert!(t.p.title == "Ask Claude" && t.p.counting.is_some() && t.height() > short + 80.0);
         assert!(t.seen().contains("\u{2191} Upgrade") && t.seen().contains("\u{2715} Skip") && t.seen().contains("Keep Flame Wrath"));

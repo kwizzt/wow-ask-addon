@@ -40,3 +40,5 @@ for scale in ("1", "1.5", "2"):
     print("scale", scale, said.stdout.strip()); [print("   %-18s mean %.2f far %.2f%% %+.2f %s" % r) for r in compare(web, own, "looks/side" + scale)]
     if scale == "1":
         for name in ("p-hover close", "p-verdicts", "p-in use", "p-quest", "p-menu again", "p-typed", "s-usual", "s-problems", "s-signed out", "s-small"): shifts(web, own, name)
+        for side in (web, own):
+            x = Image.open(side + "/p-letters.png").convert("RGB"); print("   yellow of the smileys in", side, sum(p[0] > 200 and p[1] > 140 and p[2] < 110 for p in x.getdata()))
