@@ -817,20 +817,23 @@ fn hear_out(window: HWND, what: Heard) {
 /// Moves the popup while its top edge is held. True if that is what the mouse is doing.
 fn drag(input: &Input) -> bool {
     let Some(Some((from, start))) = with(|ui| ui.drag) else { return false };
+    let follow = || unsafe {
+        let mut mouse = POINT::default();
+        let _ = GetCursorPos(&mut mouse);
+        let (x, y) = (start.x + mouse.x - from.x, start.y + mouse.y - from.y);
+        let _ = SetWindowPos(hwnd(popup_handle()), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        (x, y)
+    };
     match input {
-        Input::Move { .. } => unsafe {
-            let mut mouse = POINT::default();
-            let _ = GetCursorPos(&mut mouse);
-            let (x, y) = (start.x + mouse.x - from.x, start.y + mouse.y - from.y);
-            let _ = SetWindowPos(hwnd(popup_handle()), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        Input::Move { .. } => {
+            follow();
             true
-        },
+        }
         Input::Up { .. } | Input::Cancel => {
-            let mut r = RECT::default();
-            let _ = unsafe { GetWindowRect(hwnd(popup_handle()), &mut r) };
+            let (x, y) = follow();
             with(|ui| ui.drag = None);
-            if (r.left, r.top) != (start.x, start.y) {
-                crate::app::moved(r.left, r.top);
+            if (x, y) != (start.x, start.y) {
+                crate::app::moved(x, y);
             }
             false
         }
