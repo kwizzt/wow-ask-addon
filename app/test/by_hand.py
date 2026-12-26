@@ -108,7 +108,7 @@ def summon():
 summon()
 hit(OVERLAY, "New chat")
 found = names_in(OVERLAY)
-assert all(w in found for w in ("Ask Claude", "Haiku, medium", "New chat", "Close", "Your question", "Send")), found
+assert all(w in found for w in ("Ask Claude", "Sonnet, medium", "New chat", "Close", "Your question", "Send")), found
 b = box()
 assert color(b.left + 3, b.top + 3)[1] > 80, "the game shows through around the popup, not %r" % (color(b.left + 3, b.top + 3),)
 print("ok    a screen reader finds everything in the popup")
@@ -178,7 +178,7 @@ assert "New message:\nQuestion: pasted words!" in asked()[-1], asked()[-1][-200:
 print("ok    copy and paste")
 time.sleep(1.5)
 
-hit(OVERLAY, "Haiku, medium")
+hit(OVERLAY, "Sonnet, medium")
 picture("menu")
 hit(OVERLAY, "Opus")
 assert part(OVERLAY, "Opus", "RadioButtonControl").GetSelectionItemPattern().IsSelected, "Opus is not chosen"
