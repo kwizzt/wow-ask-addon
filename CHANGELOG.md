@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.0
+
+- The popup and the settings are now painted by the app itself instead of a web engine. They look and work the same, with less memory.
+
 ## 0.11.0
 
 - Pick the model and thinking effort at the top of the popup.

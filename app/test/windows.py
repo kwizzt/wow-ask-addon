@@ -33,8 +33,9 @@ body = sys.stdin.read()
 open(%r, "a", encoding="utf-8").write(body + "\\n=====\\n")
 open(%r, "a").write(sys.argv[sys.argv.index("--model") + 1] + "\\n")
 say = lambda **v: print(json.dumps(v), flush=True)
-time.sleep(1.2 if "level?" in body.rsplit("New message", 1)[-1] else 0)
-answer = "VERDICT | Ret | UPGRADE | It is better.\\nVERDICT | Prot | SKIP | No shield." if "Linked item" in body else "Western Plaguelands."
+last = body.rsplit("New message", 1)[-1]
+time.sleep(1.2 if "level?" in last else 6 if "slow" in last else 0)
+answer = "This is one of many words in a long answer. " * 60 if "long" in last else "VERDICT | Ret | UPGRADE | It is better.\\nVERDICT | Prot | SKIP | No shield." if "Linked item" in body else "Western Plaguelands."
 say(type="stream_event", event={"type": "message_start"})
 for i in range(0, len(answer), 12):
     say(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": answer[i:i + 12]}})
@@ -199,6 +200,8 @@ assert used == ["sonnet", "sonnet", "sonnet", "haiku", "haiku"], used
 print("ok    the app's model is used, not an older addon's")
 wait("it hides by itself", lambda: not shown(), 30)
 print("ok    hides by itself")
+
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "by_hand.py"), encoding="utf-8").read())
 
 names = "Get-Process | Where-Object { $_.ProcessName -eq 'ask-claude' -or ($_.ProcessName -eq 'msedgewebview2') }"
 out = subprocess.run(["powershell", "-NoProfile", "-Command", "$a = %s; $c = ($a | Measure-Object CPU -Sum).Sum; "

@@ -1,7 +1,7 @@
 name: Test
 on:
   push:
-    branches: [main, rust]
+    branches: [main, native]
 permissions:
   contents: read
 jobs:

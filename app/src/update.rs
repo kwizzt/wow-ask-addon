@@ -1,6 +1,6 @@
 //! Asks GitHub for a newer version, and installs it only when you press the button.
 use crate::setup::quiet;
-use serde::Serialize;
+
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -8,14 +8,19 @@ use std::path::{Path, PathBuf};
 const REPO: &str = "kwizzt/wow-ask-addon";
 const FILE: &str = "AskClaudeSetup.exe";
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Update {
     pub version: String,
     pub notes: String,
-    #[serde(skip)]
     url: String,
-    #[serde(skip)]
     digest: String,
+}
+
+impl Update {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn pretend(version: &str, notes: &str) -> Update {
+        Update { version: version.into(), notes: notes.into(), url: String::new(), digest: String::new() }
+    }
 }
 
 fn number(version: &str) -> Option<[u32; 3]> {

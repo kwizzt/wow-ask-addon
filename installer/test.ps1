@@ -54,6 +54,7 @@ Start-Sleep 5
 Stop-Process -Name ask-claude -Force
 Start-Sleep 2
 
+python -m pip install -q uiautomation pillow
 python app\test\windows.py $exe
 Check 'app checks' ($LASTEXITCODE -eq 0)
 Start-Sleep 2

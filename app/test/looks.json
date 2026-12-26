@@ -1,0 +1,777 @@
+{
+ "popup": [
+  {
+   "name": "empty",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ]
+   ]
+  },
+  {
+   "name": "thinking",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": false,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[x] Is this an upgrade for any of my equipment sets?",
+      "item": {
+       "name": "Tooth of Eranikus",
+       "note": "37.1 DPS, needs level 51"
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "verdicts",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": false,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[x] Is this an upgrade for any of my equipment sets?",
+      "item": {
+       "name": "Tooth of Eranikus",
+       "note": "37.1 DPS, needs level 51"
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "VERDICT | Ret | UPGRADE | You gain 9 Strength, 1% crit and 1% hit over Flame Wrath. You lose its fire proc.\nVERDICT | Prot | SKIP | It's two-handed, so you'd have to give up your shield.\n\nKeep Flame Wrath for big pulls.",
+      "failed": false
+     }
+    ],
+    [
+     "click",
+     "text"
+    ],
+    [
+     "key",
+     "Escape"
+    ],
+    [
+     "say",
+     "show",
+     {
+      "summoned": false,
+      "empty": true
+     }
+    ]
+   ]
+  },
+  {
+   "name": "in use",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[x] Is this an upgrade for any of my equipment sets?",
+      "item": {
+       "name": "Flame Wrath",
+       "note": "48.2 DPS, needs level 51"
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "KEEP | FishFry Normal, Ret | Already in both sets.\nSKIP | Prot | Gain 8 Sta, 11 DPS, fire proc; lose shield, 1,898 armor.\nProt 2 | sidegrade | Fine.",
+      "failed": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "quest",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[The Love Potion] What do I do next for this quest, and which reward should I pick?",
+      "item": {
+       "name": "The Love Potion",
+       "note": "In your log, 1 of 3 parts done",
+       "quest": true
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "PART | Next | Fill Nagmara's Vial at the hot springs in Un'Goro Crater, then get 2 more Gromsblood.\nPART | You have | 5 Gromsblood in bank of Anna (Druid alt).\nPART | Reward | No gear to choose.",
+      "failed": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "quest asked",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[The Love Potion] Is it far?",
+      "item": {
+       "name": "The Love Potion",
+       "note": "In your log",
+       "quest": true
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "About ten minutes from the flight path.",
+      "failed": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "follow-up",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[x] Is this an upgrade for any of my equipment sets?",
+      "item": {
+       "name": "Tooth of Eranikus",
+       "note": "37.1 DPS, needs level 51"
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "VERDICT | Ret | UPGRADE | You gain 9 Strength, 1% crit and 1% hit over Flame Wrath. You lose its fire proc.\nVERDICT | Prot | SKIP | It's two-handed, so you'd have to give up your shield.\n\nKeep Flame Wrath for big pulls.",
+      "failed": false
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "Is it worth 40g?",
+      "item": null,
+      "fresh": false,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "Yes, if you play Ret most of the time.",
+      "failed": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "long",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "What should I do at level 54, and where is the best place to go with a paladin who mines?",
+      "item": null,
+      "fresh": false,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "Yes. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. This is a longer answer that keeps going for a while. ",
+      "failed": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "menu",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "click",
+     "pick"
+    ]
+   ]
+  },
+  {
+   "name": "menu used",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[x] Is this an upgrade for any of my equipment sets?",
+      "item": {
+       "name": "Tooth of Eranikus",
+       "note": "37.1 DPS, needs level 51"
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "VERDICT | Ret | UPGRADE | You gain 9 Strength, 1% crit and 1% hit over Flame Wrath. You lose its fire proc.\nVERDICT | Prot | SKIP | It's two-handed, so you'd have to give up your shield.\n\nKeep Flame Wrath for big pulls.",
+      "failed": false
+     }
+    ],
+    [
+     "click",
+     "pick"
+    ]
+   ]
+  },
+  {
+   "name": "menu again",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "[x] Is this an upgrade for any of my equipment sets?",
+      "item": {
+       "name": "Tooth of Eranikus",
+       "note": "37.1 DPS, needs level 51"
+      },
+      "fresh": true,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "VERDICT | Ret | UPGRADE | You gain 9 Strength, 1% crit and 1% hit over Flame Wrath. You lose its fire proc.\nVERDICT | Prot | SKIP | It's two-handed, so you'd have to give up your shield.\n\nKeep Flame Wrath for big pulls.",
+      "failed": false
+     }
+    ],
+    [
+     "say",
+     "newer",
+     "0.12.0"
+    ],
+    [
+     "click",
+     "pick"
+    ],
+    [
+     "click",
+     "model:opus"
+    ],
+    [
+     "click",
+     "effort:high"
+    ]
+   ]
+  },
+  {
+   "name": "newer",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "newer",
+     "0.12.0"
+    ]
+   ]
+  },
+  {
+   "name": "notice",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "notice",
+     "I'll answer that one next"
+    ]
+   ]
+  },
+  {
+   "name": "failed",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "Where?",
+      "item": null,
+      "fresh": false,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "Claude Code isn't installed yet. Open the settings from the icon by the clock.",
+      "failed": true
+     }
+    ]
+   ]
+  },
+  {
+   "name": "typed",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "type",
+     "Is there a better one-hander before 60 that I could get by myself, without a group?"
+    ]
+   ]
+  },
+  {
+   "name": "hover close",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "hover",
+     "close"
+    ]
+   ]
+  },
+  {
+   "name": "hover send",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "hover",
+     "send"
+    ]
+   ]
+  },
+  {
+   "name": "ring",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "key",
+     "Shift+Tab"
+    ],
+    [
+     "key",
+     "Shift+Tab"
+    ]
+   ]
+  },
+  {
+   "name": "letters",
+   "steps": [
+    [
+     "say",
+     "show",
+     {
+      "summoned": true,
+      "empty": true
+     }
+    ],
+    [
+     "say",
+     "question",
+     {
+      "text": "\u4f60\u597d, wie gro\u00df ist \u00c4therklinge? \u00bfD\u00f3nde? \ud83d\ude00",
+      "item": null,
+      "fresh": false,
+      "model": "sonnet",
+      "effort": "medium"
+     }
+    ],
+    [
+     "say",
+     "answer",
+     {
+      "text": "\u2191 Pi\u00f1ata \u2014 \u201cquoted\u201d \u2026 \u65e5\u672c\u8a9e \u0440\u0443\u0441\u0441\u043a\u0438\u0439 \ud83d\ude00 averyveryveryveryveryveryveryveryverylongwordwithoutanyspacesinitatall",
+      "failed": false
+     }
+    ]
+   ]
+  }
+ ],
+ "settings": [
+  {
+   "name": "usual",
+   "steps": [
+    [
+     "status",
+     {
+      "moved": true,
+      "startup": true
+     }
+    ],
+    [
+     "claude",
+     "ready"
+    ]
+   ],
+   "height": 700
+  },
+  {
+   "name": "problems",
+   "steps": [
+    [
+     "status",
+     {
+      "addon": {
+       "installed": false,
+       "problem": "WoW Forever wasn't found."
+      },
+      "shortcutTaken": true,
+      "update": {
+       "version": "0.12.0",
+       "notes": "- The popup is painted by the app itself.\n- Something else that takes more than one line to say."
+      }
+     }
+    ],
+    [
+     "claude",
+     "missing"
+    ]
+   ],
+   "height": 760
+  },
+  {
+   "name": "signed out",
+   "steps": [
+    [
+     "status",
+     {
+      "addon": {
+       "installed": true,
+       "then": "restart"
+      },
+      "paused": true
+     }
+    ],
+    [
+     "claude",
+     "signed out"
+    ]
+   ],
+   "height": 700
+  },
+  {
+   "name": "keys",
+   "steps": [
+    [
+     "status",
+     {}
+    ],
+    [
+     "claude",
+     "ready"
+    ],
+    [
+     "click",
+     "keys"
+    ]
+   ],
+   "height": 700
+  },
+  {
+   "name": "ring",
+   "steps": [
+    [
+     "status",
+     {}
+    ],
+    [
+     "claude",
+     "ready"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ]
+   ],
+   "height": 700
+  },
+  {
+   "name": "ring switch",
+   "steps": [
+    [
+     "status",
+     {}
+    ],
+    [
+     "claude",
+     "ready"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ],
+    [
+     "key",
+     "Tab"
+    ]
+   ],
+   "height": 700
+  },
+  {
+   "name": "hover",
+   "steps": [
+    [
+     "status",
+     {}
+    ],
+    [
+     "claude",
+     "ready"
+    ],
+    [
+     "hover",
+     "try"
+    ]
+   ],
+   "height": 700
+  },
+  {
+   "name": "small",
+   "steps": [
+    [
+     "status",
+     {}
+    ],
+    [
+     "claude",
+     "ready"
+    ],
+    [
+     "key",
+     "End"
+    ]
+   ],
+   "height": 430
+  },
+  {
+   "name": "notes",
+   "steps": [
+    [
+     "status",
+     {
+      "addon": {
+       "installed": false,
+       "problem": "WoW Forever wasn't found."
+      },
+      "shortcutTaken": true,
+      "update": {
+       "version": "0.12.0",
+       "notes": "- Change number 0, with a few words about it.\n- Change number 1, with a few words about it.\n- Change number 2, with a few words about it.\n- Change number 3, with a few words about it.\n- Change number 4, with a few words about it.\n- Change number 5, with a few words about it.\n- Change number 6, with a few words about it.\n- Change number 7, with a few words about it.\n- Change number 8, with a few words about it.\n- Change number 9, with a few words about it.\n- Change number 10, with a few words about it.\n- Change number 11, with a few words about it.\n- Change number 12, with a few words about it.\n- Change number 13, with a few words about it."
+      }
+     }
+    ],
+    [
+     "claude",
+     "ready"
+    ]
+   ],
+   "height": 860
+  }
+ ]
+}

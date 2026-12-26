@@ -31,7 +31,7 @@ mod imp {
     use std::ptr::{null, null_mut};
     use std::sync::atomic::{AtomicIsize, Ordering};
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, MonitorFromPoint, MONITOR_DEFAULTTONULL};
     use windows_sys::Win32::System::DataExchange::{
         AddClipboardFormatListener, CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
         RegisterClipboardFormatW,
@@ -40,7 +40,7 @@ mod imp {
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows_sys::Win32::System::Registry::*;
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -94,11 +94,6 @@ mod imp {
         let mut found = false;
         unsafe { EnumWindows(Some(look), &mut found as *mut bool as LPARAM) };
         found
-    }
-
-    pub fn message(text: &str) {
-        let kind = MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND;
-        unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Ask Claude").as_ptr(), kind) };
     }
 
     pub fn retry(text: &str) -> bool {
@@ -194,6 +189,15 @@ mod imp {
         (failed == 0).then(|| String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]))
     }
 
+    /// A number from your part of the registry.
+    pub fn registry_number(key: &str, name: &str) -> Option<u32> {
+        let (mut number, mut size) = (0u32, 4u32);
+        let failed = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut number).cast(), &mut size)
+        };
+        (failed == 0).then_some(number)
+    }
+
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
     pub fn starts_with_windows() -> bool {
@@ -227,6 +231,20 @@ mod imp {
     pub fn game_in_front() -> Option<Handle> {
         let window = unsafe { GetForegroundWindow() };
         (!window.is_null() && title(window) == "World of Warcraft").then_some(window as Handle)
+    }
+
+    /// The whole main screen, for when there is no game window to go by.
+    pub fn main_screen() -> Area {
+        unsafe {
+            let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            Area { x: 0, y: 0, width, height, scale: GetDpiForSystem() as f64 / 96.0 }
+        }
+    }
+
+    /// Whether a remembered place still shows most of the popup, for when a monitor was unplugged.
+    pub fn on_screen(x: i32, y: i32) -> bool {
+        let there = |x: i32, y: i32| unsafe { !MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_null() };
+        there(x + 200, y + 40) && there(x + 200, y + 100)
     }
 
     pub fn area(window: Handle) -> Option<Area> {
@@ -280,7 +298,6 @@ mod imp {
     pub fn only_one() -> bool { true }
     pub fn old_app_running() -> bool { false }
     pub fn tell_running(_: bool) {}
-    pub fn message(_: &str) {}
     pub fn retry(_: &str) -> bool { false }
     pub fn set_keys(_: (u32, u32)) {}
     pub fn registry(_: bool, _: &str, _: &str) -> Option<String> { None }

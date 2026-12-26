@@ -1,0 +1,284 @@
+# Part of windows.py: uses the popup and the settings with the mouse and the keyboard, and finds and presses
+# things the way a screen reader does.
+import json
+import winreg
+import uiautomation as auto
+
+auto.SetGlobalSearchTimeout(5)
+u.VkKeyScanW.restype = ctypes.c_short
+HUB, TRAY = "Ask Claude hub", 0x8002
+OVERLAY = "Ask Claude overlay"
+
+
+def handle(title):
+    return ctypes.c_void_p(window(title))
+
+
+def parts(title):
+    """Everything a screen reader finds in a window: name, value, kind, and the thing itself."""
+    root = auto.ControlFromHandle(window(title))
+    return [(c.Name, c) for c, _ in auto.WalkControl(root, maxDepth=4)]
+
+
+def names_in(title):
+    return " / ".join(n for n, _ in parts(title))
+
+
+def part(title, name, kind=None):
+    for n, c in parts(title):
+        if (n == name or name.endswith("*") and n.startswith(name[:-1])) and (kind is None or c.ControlTypeName == kind):
+            return c
+    raise SystemExit("FAILED: no %r in %s: %s" % (name, title, names_in(title)))
+
+
+def middle(c):
+    r = c.BoundingRectangle
+    return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+
+def hit(title, name, kind=None):
+    click(*middle(part(title, name, kind)))
+    time.sleep(0.4)
+
+
+def type_in(text):
+    for ch in text:
+        code = u.VkKeyScanW(ord(ch))
+        press(*([0x10] if code & 0x100 else []), code & 0xFF)
+        time.sleep(0.01)
+
+
+def clip():
+    return subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"], capture_output=True, text=True).stdout.rstrip("\r\n")
+
+
+def saved():
+    with open(os.path.join(work, "AskClaude", "settings.json")) as f:
+        return json.load(f)
+
+
+def models():
+    with open(os.path.join(work, "models.txt")) as f:
+        return f.read().split()
+
+
+def color(x, y):
+    dc = u.GetDC(None)
+    c = g.GetPixel(dc, x, y)
+    u.ReleaseDC(None, ctypes.c_void_p(dc))
+    return c & 255, c >> 8 & 255, c >> 16 & 255
+
+
+def drag(x1, y1, x2, y2):
+    u.SetCursorPos(x1, y1)
+    time.sleep(0.1)
+    u.mouse_event(2, 0, 0, 0, 0)
+    for i in range(1, 11):
+        u.SetCursorPos(x1 + (x2 - x1) * i // 10, y1 + (y2 - y1) * i // 10)
+        time.sleep(0.02)
+    u.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.3)
+
+
+def wheel(turns):
+    u.mouse_event(0x800, 0, 0, ctypes.c_uint32(turns * 120).value, 0)
+    time.sleep(0.5)
+
+
+def cpu():
+    t = [ctypes.c_uint64() for _ in range(4)]
+    ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(app._handle)), *map(ctypes.byref, t))
+    return (t[2].value + t[3].value) / 1e7
+
+
+def picture(name):
+    from PIL import ImageGrab
+    os.makedirs("dist/shots", exist_ok=True)
+    ImageGrab.grab().save("dist/shots/%s.png" % name)
+
+
+def summon():
+    press(0x11, 0x10, 0x20)
+    wait("the popup is summoned", drawn, 5)
+    wait("ready to type", lambda: front(OVERLAY), 3)
+    time.sleep(0.4)
+
+
+# ---- the popup ----
+summon()
+hit(OVERLAY, "New chat")
+found = names_in(OVERLAY)
+assert all(w in found for w in ("Ask Claude", "Haiku, medium", "New chat", "Close", "Your question", "Send")), found
+b = box()
+assert color(b.left + 3, b.top + 3)[1] > 80, "the game shows through around the popup, not %r" % (color(b.left + 3, b.top + 3),)
+print("ok    a screen reader finds everything in the popup")
+
+count = len(asked())
+type_in("slow one?")
+assert part(OVERLAY, "Your question").GetValuePattern().Value == "slow one?", "the field says what is in it"
+press(0x0D)
+wait("the slow question is asked", lambda: len(asked()) == count + 1)
+time.sleep(0.5)
+before, began = cpu(), time.time()
+time.sleep(4)
+print("info  CPU while thinking %.1f%% of one core" % ((cpu() - before) / (time.time() - began) * 100))
+assert "Thinking" in names_in(OVERLAY)
+picture("thinking")
+wait("it is answered", lambda: "Western Plaguelands." in names_in(OVERLAY))
+time.sleep(0.5)
+
+heights = set()
+press(0x11, 0x41)
+type_in("a long one")
+press(0x0D)
+before, began = cpu(), time.time()
+while time.time() - began < 6:
+    heights.add(box().bottom - box().top)
+print("info  CPU while a long answer flows in %.1f%% of one core, grew in %d steps" % ((cpu() - before) / (time.time() - began) * 100, len(heights)))
+wait("the long answer", lambda: "Ask Claude" == part(OVERLAY, "Ask Claude").Name)
+time.sleep(1)
+picture("long")
+b = box()
+
+
+def thumb():
+    ys = [y for y in range(b.top + 63, b.bottom - 95) if max(abs(p - q) for p, q in zip(color(b.left + 431, y), (0x57, 0x52, 0x5F))) < 8]
+    return ys[0] if ys else None
+
+
+low = thumb()
+assert low, "there is no scrollbar"
+u.SetCursorPos(b.left + 200, b.top + 200)
+time.sleep(0.2)
+wheel(3)
+assert thumb() < low - 20, "the wheel does not scroll (%s, %s)" % (low, thumb())
+drag(b.left + 431, thumb() + 4, b.left + 431, b.bottom - 60)
+assert abs(thumb() - low) < 12, "the scrollbar can't be dragged (%s, %s)" % (low, thumb())
+print("ok    long answers scroll")
+
+click(b.left + 100, b.top + 200)
+time.sleep(0.2)
+press(0x11, 0x41), press(0x11, 0x43)
+time.sleep(0.5)
+assert clip().startswith("Western Plaguelands.") and clip().endswith("in a long answer."), repr(clip()[:80])
+x, y = b.left + 24 + 17 + 12, b.top + 200
+u.SetCursorPos(x, y)
+time.sleep(0.6)
+for _ in range(2):
+    u.mouse_event(2, 0, 0, 0, 0), u.mouse_event(4, 0, 0, 0, 0)
+press(0x11, 0x43)
+time.sleep(0.5)
+assert clip() in "This is one of many words in a long answer." and " " not in clip() and clip(), repr(clip())
+copy("pasted\nwords")
+count = len(asked())
+hit(OVERLAY, "Your question")
+press(0x11, 0x41), press(0x11, 0x56), type_in("!"), press(0x0D)
+wait("what was pasted is asked", lambda: len(asked()) == count + 1)
+assert "New message:\nQuestion: pasted words!" in asked()[-1], asked()[-1][-200:]
+print("ok    copy and paste")
+time.sleep(1.5)
+
+hit(OVERLAY, "Haiku, medium")
+picture("menu")
+hit(OVERLAY, "Opus")
+assert part(OVERLAY, "Opus", "RadioButtonControl").GetSelectionItemPattern().IsSelected, "Opus is not chosen"
+assert saved()["model"] == "opus"
+hit(OVERLAY, "Ask again")
+wait("it is asked again", lambda: len(asked()) == count + 2)
+time.sleep(1.5)
+assert models()[-1] == "opus" and "You answered: Western Plaguelands.\n\nNew message:\nQuestion: pasted words!" not in asked()[-1], asked()[-1][-300:]
+assert names_in(OVERLAY).count("pasted words!") == 1
+print("ok    picking a model and asking again")
+
+b = box()
+drag(b.left + 70, b.top + 40, b.left - 180, b.top + 95)
+moved = box()
+assert (moved.left - b.left, moved.top - b.top) == (-250, 55), "moved by %d, %d" % (moved.left - b.left, moved.top - b.top)
+hit(OVERLAY, "Close")
+wait("it closes", lambda: not shown(), 3)
+wait("and goes back to the game", lambda: front("World of Warcraft"), 3)
+assert saved()["spot"] == [moved.left, moved.top], saved()
+summon()
+assert (box().left, box().top) == (moved.left, moved.top), "it did not come back to its place"
+press(0x1B)
+wait("Esc hides it again", lambda: not shown(), 3)
+print("ok    dragged, and stays there")
+
+# ---- the settings ----
+u.PostMessageW(handle(HUB), TRAY, 0, 0x400)  # a click on the icon by the clock
+wait("the settings open from the icon", lambda: window("Ask Claude"))
+time.sleep(1.5)
+picture("settings")
+found = names_in("Ask Claude")
+for words in ("Signed in, using your plan", "WoW addon", "Opus", "Medium", "Ctrl+Shift+Space", "Show it", "Reset place", "Pause", "Start with Windows"):
+    assert words in found, "%r is missing: %s" % (words, found)
+
+
+def at_startup():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            return winreg.QueryValueEx(key, "Ask Claude")[0]
+    except OSError:
+        return None
+
+
+was = at_startup()
+hit("Ask Claude", "Start with Windows")
+assert bool(at_startup()) != bool(was), "nothing changed at startup"
+part("Ask Claude", "Start with Windows").GetTogglePattern().Toggle()  # as a screen reader presses it
+time.sleep(0.5)
+assert bool(at_startup()) == bool(was), "a screen reader can't press it"
+
+hit("Ask Claude", "Pause")
+count = len(asked())
+copy(block(50, "Question: paused?\n\nCharacter: level 54 Human Paladin"))
+time.sleep(1.5)
+assert len(asked()) == count and not shown(), "it answered while paused"
+hit("Ask Claude", "Pause")
+
+hit("Ask Claude", "Reset place")
+assert saved()["spot"] is None and "Reset place" not in names_in("Ask Claude")
+hit("Ask Claude", "Sonnet")
+hit("Ask Claude", "Low")
+assert (saved()["model"], saved()["effort"]) == ("sonnet", "low"), saved()
+
+hit("Ask Claude", "Ctrl+Shift+Space")
+assert "Press keys..." in names_in("Ask Claude")
+press(0x10, 0x51)  # Shift+Q is not enough
+time.sleep(0.5)
+assert "Use Ctrl or Alt with another key." in names_in("Ask Claude"), names_in("Ask Claude")
+hit("Ask Claude", "Ctrl+Shift+Space")
+press(0x11, 0x12, 0x78)
+time.sleep(0.5)
+assert "Ctrl+Alt+F9" in names_in("Ask Claude") and saved()["keys"] == [3, 0x78], saved()
+press(0x11, 0x12, 0x78)
+wait("the new keys show the popup", drawn, 5)
+time.sleep(0.5)
+assert "Sonnet, low" in names_in(OVERLAY)
+press(0x11, 0x12, 0x78)
+wait("and hide it", lambda: not shown(), 3)
+u.SetForegroundWindow(handle("Ask Claude"))
+time.sleep(0.5)
+
+hit("Ask Claude", "Test")
+wait("Claude is tried out", lambda: "Works. Claude answered." in names_in("Ask Claude"), 20)
+
+s = wintypes.RECT()
+u.SetWindowPos(handle("Ask Claude"), None, 0, 0, 200, 470, 0x16)
+time.sleep(0.5)
+u.GetClientRect(handle("Ask Claude"), ctypes.byref(s))
+assert s.right >= 419, "it can be made too narrow: %d" % s.right
+u.GetWindowRect(handle("Ask Claude"), ctypes.byref(s))
+u.SetCursorPos((s.left + s.right) // 2, s.top + 300)
+wheel(-20)
+hit("Ask Claude", "Check for updates")
+wait("it looks for updates", lambda: any(w in names_in("Ask Claude") for w in ("newest version", "Couldn't reach")), 30)
+picture("settings small")
+for _ in range(3):
+    press(0x09)
+    time.sleep(0.1)
+picture("settings by keyboard")
+u.PostMessageW(handle("Ask Claude"), 0x10, 0, 0)
+wait("the settings close again", lambda: not window("Ask Claude"))
+assert app.poll() is None
+print("ok    every setting")
