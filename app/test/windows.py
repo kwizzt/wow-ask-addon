@@ -194,9 +194,9 @@ print("ok    hides by itself")
 
 names = "Get-Process | Where-Object { $_.ProcessName -eq 'ask-claude' -or ($_.ProcessName -eq 'msedgewebview2') }"
 out = subprocess.run(["powershell", "-NoProfile", "-Command", "$a = %s; $c = ($a | Measure-Object CPU -Sum).Sum; "
-                      "Start-Sleep 10; $a = %s; 'memory {0:n0} MB, idle CPU {1:n2}%% of one core' -f "
+                      "Start-Sleep 10; $a = %s; 'memory {0:n0} MB ({2:n0} in use while hidden), idle CPU {1:n2}%% of one core' -f "
                       "(($a | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB), "
-                      "((($a | Measure-Object CPU -Sum).Sum - $c) * 10)" % (names, names)], capture_output=True, text=True)
+                      "((($a | Measure-Object CPU -Sum).Sum - $c) * 10), (($a | Measure-Object WorkingSet64 -Sum).Sum / 1MB)" % (names, names)], capture_output=True, text=True)
 print("info ", out.stdout.strip() or out.stderr[-300:])
 print("info  size of the program: %.1f MB" % (os.path.getsize(sys.argv[1]) / 1e6))
 app.kill(), game.kill()

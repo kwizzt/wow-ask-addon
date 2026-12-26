@@ -1,22 +1,17 @@
-ASK CLAUDE - setup for Windows
+ASK CLAUDE - for Windows
 
-The easy way is AskClaudeSetup.exe from
-https://github.com/kwizzt/wow-ask-addon/releases/latest
+Run AskClaudeSetup.exe. Ask Claude opens, puts the addon into WoW and helps you
+get Claude Code and sign in. Then start WoW and set your key under
+Options > Keybindings > Ask Claude. The app waits by the clock: click its icon
+for settings and updates.
 
-To set up from this folder instead, you need Python 3:
-1. In PowerShell, type  py -3  and a space, drag install.py from this folder
-   into the window, and press Enter.
-2. Open Ask Claude from your desktop. Press Install and Sign in if it asks.
-3. Restart WoW, then set your keys under Options > Keybindings > Ask Claude.
-
-Tick Pause, or close the app, before copying anything private.
+Pause it in the settings, or quit it, before copying anything private.
 
 ADDON ONLY: copy addon\AskClaude into
 World of Warcraft\_forever_\Interface\AddOns\ and paste the copied block into
 any Claude chat yourself.
 
-TO REMOVE: delete the AskClaude folders in AddOns and in %LOCALAPPDATA%, and
-the two Ask Claude shortcuts.
+TO REMOVE: uninstall "Ask Claude (unofficial)" in Windows settings.
 
 USING IT
    Item:      hover, press your key, then Ctrl+C. The answer opens in a small
@@ -32,7 +27,7 @@ USING IT
               Shift+click or Ctrl+click items to link them, Enter, Ctrl+C.
    Popup:     Ctrl+Shift+Space shows or hides the answers. Questions typed
               there use your character's details from your last question in
-              the game. Change the keys in the app's Settings.
+              the game. Change the keys in the settings.
    Bank:      tick "Send bags and banks" to include what you and your alts have
               stored. Needs Baganator/Syndicator, and each alt logged in once
               with it. Questions you type get the full lists. Asking about an
