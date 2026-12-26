@@ -97,8 +97,14 @@ def drawn():
 
 
 def copy(text):
-    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:CLIP"],
-                   env=dict(os.environ, CLIP=text), check=True)
+    """Something else on this machine can have the clipboard open for a moment, so it gets a second and third try."""
+    for attempt in range(3):
+        done = subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:CLIP -ErrorAction Stop"],
+                              env=dict(os.environ, CLIP=text), capture_output=True)
+        if done.returncode == 0:
+            return
+        print("info  copying failed, try", attempt + 1)
+    raise SystemExit("FAILED: the clipboard can't be used: %r" % done.stderr[-300:])
 
 
 def block(qid, body):

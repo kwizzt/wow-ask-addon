@@ -50,6 +50,7 @@ mod imp {
     const OPEN: u32 = WM_APP + 1;
     const NEW_KEYS: u32 = WM_APP + 2;
     const QUIT: u32 = WM_APP + 3;
+    const READ: usize = 1; // a timer: time to look at the clipboard
     static LISTENER: AtomicIsize = AtomicIsize::new(0);
 
     fn wide(s: &str) -> Vec<u16> {
@@ -160,7 +161,12 @@ mod imp {
                             tell(Signal::ShortcutSet(RegisterHotKey(window, 1, held | MOD_NOREPEAT, key) != 0));
                         }
                     }
+                    // The program that copied may not be done with the clipboard yet, and it would fail if it found it in use.
                     WM_CLIPBOARDUPDATE => {
+                        SetTimer(window, READ, 40, None);
+                    }
+                    WM_TIMER if message.wParam == READ => {
+                        KillTimer(window, READ);
                         if let Some(text) = marked_text(window, &private) {
                             tell(Signal::Copied(text));
                         }

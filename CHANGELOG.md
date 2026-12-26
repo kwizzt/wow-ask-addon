@@ -3,6 +3,7 @@
 ## 0.12.0
 
 - The popup and the settings are now painted by the app itself instead of a web engine. They look and work the same, but need about 6 MB of memory instead of 100, and the program is a sixth of the size.
+- Fixed: once in a while, copying something in another program could fail while the app was open.
 - Fixed: raw text could flash by when an answer arrived all at once.
 - Fixed: closing the settings while choosing a new shortcut left you without one.
 
