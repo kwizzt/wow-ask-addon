@@ -1,6 +1,5 @@
 """Runs the built app on Windows with a stand-in game and a stand-in Claude."""
 import ctypes
-import json
 import os
 import subprocess
 import sys
@@ -185,12 +184,9 @@ wait("the shortcut hides it", lambda: not shown(), 3)
 wait("back to the game again", lambda: front("World of Warcraft"), 3)
 print("ok    shortcut")
 
-settings = os.path.join(work, "AskClaude", "settings.json")
-with open(settings) as f:
-    saved = json.load(f)
-saved["model"] = "haiku"
-with open(settings, "w") as f:
-    json.dump(saved, f)
+os.makedirs(os.path.join(work, "AskClaude"), exist_ok=True)
+with open(os.path.join(work, "AskClaude", "settings.json"), "w") as f:
+    f.write('{"model": "haiku"}')
 copy(block(2, "Options: model=opus effort=high\nQuestion: Where should I level?\n\nCharacter: level 54 Human Paladin"))
 click(300, 600)
 wait("a question copied later", lambda: len(asked()) == 4)
