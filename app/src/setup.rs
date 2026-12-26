@@ -104,14 +104,16 @@ pub fn remove() {
     }
 }
 
-/// Removes the older Python app from our own folder. Its files can be in use for a moment, so it tries for a while.
+/// Removes what older versions left behind. Their files can be in use for a moment, so it tries for a while.
 pub fn tidy(folder: PathBuf) {
     std::thread::spawn(move || {
-        if let Some(beside) = folder.parent().filter(|_| cfg!(windows)) {
-            let _ = std::fs::remove_dir_all(beside.join("io.github.kwizzt.askclaude")); // what the web engine kept, up to 0.11
+        // What the older apps left: the Python one in our own folder, and what the web engine kept beside it.
+        let mut old: Vec<PathBuf> = ["python", "lib", "setup", "__pycache__", "ask_claude.py", "icon.ico"].iter().map(|n| folder.join(n)).collect();
+        if cfg!(windows) {
+            old.extend(folder.parent().map(|p| p.join("io.github.kwizzt.askclaude")));
         }
         for _ in 0..30 {
-            let left = ["python", "lib", "setup", "__pycache__", "ask_claude.py", "icon.ico"].iter().map(|n| folder.join(n)).filter(|path| {
+            let left = old.iter().filter(|path| {
                 let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
                 path.exists()
             });
