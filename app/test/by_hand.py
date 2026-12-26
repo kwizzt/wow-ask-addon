@@ -274,7 +274,7 @@ hit("Sagestone", "Show it")
 wait("the popup shows for trying themes", shown, 5)
 time.sleep(0.6)
 place, plain = part(OVERLAY, "Close").BoundingRectangle, box()
-for theme in ("Gilded", "Parchment", "Arcane", "Forge", "Midnight"):
+for number, theme in enumerate(("Gilded", "Parchment", "Arcane", "Forge", "Midnight"), 71):
     hit("Sagestone", theme + " theme")
     time.sleep(0.4)
     assert saved()["theme"] == theme.lower(), saved()
@@ -282,7 +282,7 @@ for theme in ("Gilded", "Parchment", "Arcane", "Forge", "Midnight"):
     assert shown() and (now.left, now.top) == (place.left, place.top), "%s moved the popup: %s, %s" % (theme, now, place)
     x, y = middle(part(OVERLAY, "Close"))
     print("info  %s: %r" % (theme, color(x - 60, y - 12)))
-    copy(block(70 + len(theme), "Question: %s?\n\nLinked item (ID 9):\nTooth of Eranikus\n(37.1 damage per second)\nRequires Level 51\n\nCharacter: level 54 Human Paladin" % theme))
+    copy(block(number, "Question: %s?\n\nLinked item (ID 9):\nTooth of Eranikus\n(37.1 damage per second)\nRequires Level 51\n\nCharacter: level 54 Human Paladin" % theme))
     wait(theme + " shows an answer", lambda: "It is better." in names_in(OVERLAY) and "Thinking" not in names_in(OVERLAY), 15)
     time.sleep(1)
     picture("theme " + theme)
