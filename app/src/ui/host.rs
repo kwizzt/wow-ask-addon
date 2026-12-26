@@ -326,8 +326,9 @@ fn step() -> Next {
         let quiet = heard.is_empty();
         for (window, what) in heard {
             hear_out(window, what);
+            grant_all(); // before the next key: a paste has to land before Enter sends it
         }
-        let wishes = with(|ui| {
+        with(|ui| {
             let now = ui.now();
             if ui.due(ui.wake) || !quiet {
                 ui.wake = ui.popup.tick(now);
@@ -340,16 +341,8 @@ fn step() -> Next {
                 ui.paint_settings(now);
             }
             next = ui.wake.sooner(ui.settings_wake);
-            let mut wishes: Vec<(bool, Do)> = ui.popup.out.drain(..).map(|w| (true, w)).collect();
-            wishes.extend(ui.settings.iter_mut().flat_map(|(s, _)| s.out.drain(..)).map(|w| (false, w)));
-            wishes
         });
-        let wishes = wishes.unwrap_or_default();
-        let done = wishes.is_empty() && HEARD.with(|h| h.borrow().is_empty());
-        for (popup, wish) in wishes {
-            grant(popup, wish);
-        }
-        if done {
+        if !grant_all() && HEARD.with(|h| h.borrow().is_empty()) {
             break;
         }
     }
@@ -843,6 +836,18 @@ fn drag(input: &Input) -> bool {
         }
         _ => false,
     }
+}
+
+/// Does everything the windows asked for so far. True if there was anything.
+fn grant_all() -> bool {
+    let wishes = with(|ui| {
+        let mut wishes: Vec<(bool, Do)> = ui.popup.out.drain(..).map(|w| (true, w)).collect();
+        wishes.extend(ui.settings.iter_mut().flat_map(|(s, _)| s.out.drain(..)).map(|w| (false, w)));
+        wishes
+    }).unwrap_or_default();
+    let any = !wishes.is_empty();
+    wishes.into_iter().for_each(|(popup, wish)| grant(popup, wish));
+    any
 }
 
 /// Does what the popup or the settings asked for, as far as it is about windows. The rest is for the app.

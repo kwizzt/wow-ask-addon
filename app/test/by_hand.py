@@ -174,7 +174,7 @@ count = len(asked())
 hit(OVERLAY, "Your question")
 press(0x11, 0x41), press(0x11, 0x56), type_in("!"), press(0x0D)
 wait("what was pasted is asked", lambda: len(asked()) == count + 1)
-assert "New message:\nQuestion: pasted words!" in asked()[-1], asked()[-1][-200:]
+assert "New message:\nQuestion: pasted words!" in asked()[-1], repr(asked()[-1][-200:])
 print("ok    copy and paste")
 time.sleep(1.5)
 
@@ -186,7 +186,7 @@ assert saved()["model"] == "opus"
 hit(OVERLAY, "Ask again")
 wait("it is asked again", lambda: len(asked()) == count + 2)
 time.sleep(1.5)
-assert models()[-1] == "opus" and "You answered: Western Plaguelands.\n\nNew message:\nQuestion: pasted words!" not in asked()[-1], asked()[-1][-300:]
+assert models()[-1] == "opus" and "You answered: Western Plaguelands.\n\nNew message:\nQuestion: pasted words!" not in asked()[-1], repr(asked()[-1][-300:])
 assert names_in(OVERLAY).count("pasted words!") == 1
 print("ok    picking a model and asking again")
 

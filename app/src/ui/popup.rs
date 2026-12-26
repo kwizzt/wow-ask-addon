@@ -966,8 +966,10 @@ impl Popup {
         let waiting = self.turns.last().is_some_and(|t| self.writing && (t.shown < t.full.len() || t.done));
         let mut next = Next::Never;
         if self.open || self.faded_at.is_some() {
-            if (moving && !self.feel.still) || rising || waiting || (self.busy && !self.feel.still) {
+            if (moving && !self.feel.still) || rising || waiting {
                 next = Next::Frame;
+            } else if self.busy && !self.feel.still {
+                next = Next::At(now + 33.0); // only the dot breathes
             }
             if self.counting.is_some() {
                 next = next.sooner(Next::At(now + if self.feel.still { 200.0 } else { 40.0 }));
