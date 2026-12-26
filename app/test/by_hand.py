@@ -135,7 +135,7 @@ before, began = cpu(), time.time()
 while time.time() - began < 6:
     heights.add(box().bottom - box().top)
 print("info  CPU while a long answer flows in %.1f%% of one core, grew in %d steps" % ((cpu() - before) / (time.time() - began) * 100, len(heights)))
-wait("the long answer", lambda: "Ask Claude" == part(OVERLAY, "Ask Claude").Name)
+wait("the long answer", lambda: "Answering" not in names_in(OVERLAY), 30)
 time.sleep(1)
 picture("long")
 b = box()

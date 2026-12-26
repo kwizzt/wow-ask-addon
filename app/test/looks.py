@@ -34,20 +34,9 @@ def shifts(a, b, name):
     print("   shifted in", name, found)
 
 for scale in ("1", "1.5", "2"):
-    web = "looks/web" + scale
+    web, own = "looks/web" + scale, "looks/own" + scale; os.makedirs(own, exist_ok=True)
     subprocess.run([sys.executable, "app/test/ref.py", ui, looks, web, scale, "msedge"], check=True)
-    main = ("2.2,0.5", "0s", "")
-    tries = [main, ("2.2,0.5", "1s", ""), ("2.2,0.5", "2s", ""), ("2.2,0.5", "0n", ""), ("2.2,0.5", "2n", ""), ("1.4,0.5", "0s", "1"), ("1.8,0.5", "0s", "1"), ("2.2,0.5", "0s", "1"), ("1.4,0.5", "2n", "1"), ("2.8,0.5", "0s", ""), ("3.5,0.5", "0s", "")] if scale != "2" else [main]
-    for ink, tune, lcd in tries:
-        own = "looks/own%s-%s-%s%s" % (scale, ink, tune, lcd); os.makedirs(own, exist_ok=True)
-        env = dict(os.environ, INK=ink, TUNE=tune)
-        if lcd: env["LCD"] = "1"
-        said = subprocess.run([exe, looks, own, scale], env=env, capture_output=True, text=True); assert said.returncode == 0, said.stderr
-        rows = compare(web, own, "looks/side%s" % scale if (ink, tune, lcd) == main else None)
-        for kind in "ps":
-            k = [r for r in rows if r[0].startswith(kind) and r[0] != "p-long"]
-            print("scale %s ink %-8s %s %-3s %s  mean %.3f  far %.2f%%  lighter by %+.3f" % (scale, ink, tune, "lcd" if lcd else "", kind, sum(r[1] for r in k) / len(k), sum(r[2] for r in k) / len(k), sum(r[3] for r in k) / len(k)))
-        if (ink, tune, lcd) == main:
-            print(said.stdout.strip()); [print("   %-18s mean %.2f far %.2f%% %+.2f %s" % r) for r in rows]
-            for name in ("p-empty", "p-verdicts", "p-in use", "p-quest", "p-menu again", "p-typed", "s-usual", "s-problems", "s-signed out", "s-small"): shifts(web, own, name)
-    x = Image.open(web + "/s-usual.png").convert("RGB"); print("   colour fringes in the web settings:", sum(max(p) - min(p) > 60 for p in x.crop((40, 60, 240, 120)).getdata()))
+    said = subprocess.run([exe, looks, own, scale], env=dict(os.environ, LCD="1"), capture_output=True, text=True); assert said.returncode == 0, said.stderr
+    print("scale", scale, said.stdout.strip()); [print("   %-18s mean %.2f far %.2f%% %+.2f %s" % r) for r in compare(web, own, "looks/side" + scale)]
+    if scale == "1":
+        for name in ("p-hover close", "p-verdicts", "p-in use", "p-quest", "p-menu again", "p-typed", "s-usual", "s-problems", "s-signed out", "s-small"): shifts(web, own, name)

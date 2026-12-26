@@ -119,6 +119,7 @@ def click(x, y):
     u.mouse_event(2, 0, 0, 0, 0), u.mouse_event(4, 0, 0, 0, 0)
 
 
+u.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 0)  # this machine has animations off, people have them on
 env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"], LOCALAPPDATA=work)
 copy("nothing yet")
 app = subprocess.Popen([sys.argv[1], "--hidden"], env=env)

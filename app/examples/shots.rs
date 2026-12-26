@@ -14,13 +14,7 @@ fn main() {
     println!("font {}", Fonts::new(scale).unwrap().family());
     for look in looks["popup"].as_array().unwrap().iter().map(|l| (true, l)).chain(looks["settings"].as_array().unwrap().iter().map(|l| (false, l))) {
         let (popup, look) = look;
-        let mut fonts = Fonts::new(scale).unwrap();
-        if let Some((a, b)) = std::env::var("INK").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))) {
-            fonts.ink = (a, b);
-        }
-        if let Ok(t) = std::env::var("TUNE") {
-            fonts.tune = (t[..1].parse().unwrap(), &t[1..] == "s");
-        }
+        let fonts = Fonts::new(scale).unwrap();
         let mut now = 1000.0;
         let words = |v: &Value| v.as_str().unwrap_or("").to_string();
         let mut window = if popup { Window::Popup(Box::new(Popup::new(fonts, feel))) } else { Window::Settings(Box::new(Settings::new(fonts, feel))) };

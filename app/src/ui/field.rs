@@ -205,8 +205,8 @@ impl Field {
         let text = self.laid_out(fonts);
         let x = text.caret(self.caret);
         // Keeps the caret in view, and no empty space at the end.
-        self.scroll = self.scroll.min(x).max(x - b.w + 1.0).min((text.width - b.w + 1.0).max(0.0)).max(0.0);
-        let top = b.y + (b.h - text.height) / 2.0;
+        self.scroll = self.scroll.min(x).max(x - b.w).min((text.width - b.w).max(0.0)).max(0.0);
+        let top = b.y + (b.h - text.height) / 2.0 + 0.65; // where browsers put it
         let caret = rect(b.x + x - self.scroll, top + 1.0, 1.0, text.height - 2.0);
         c.clipped(rect(b.x - 0.5, b.y, b.w + 1.5, b.h), |c| {
             if self.text.is_empty() {

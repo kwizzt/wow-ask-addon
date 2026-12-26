@@ -137,8 +137,6 @@ pub struct Fonts {
     masks: HashMap<GlyphKey, Mask>,
     faces: HashMap<usize, IDWriteFontFace>, // kept, so an address always means the same font
     tables: HashMap<u8, [u8; 256]>,
-    pub tune: (i32, bool), // for comparing: grid fitting, and places between pixels
-    pub ink: (f32, f32), // how text is made to look as strong as elsewhere: gamma and contrast
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -146,18 +144,20 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// Light text on a dark ground needs a little more ink than its shape says, as browsers do it too.
-fn contrast(light: u8, (gamma, contrast): (f32, f32)) -> [u8; 256] {
-    let linear = |v: f32| v.powf(gamma);
+fn contrast(light: u8) -> [u8; 256] {
+    const GAMMA: f32 = 2.2; // both measured against Edge on Windows 11's text
+    const CONTRAST: f32 = 0.5;
+    let linear = |v: f32| v.powf(GAMMA);
     let text = light as f32 / 255.0;
     let ground = 1.0 - text;
-    let more = contrast * linear(ground);
+    let more = CONTRAST * linear(ground);
     std::array::from_fn(|i| {
         let raw = i as f32 / 255.0;
         let a = raw + (1.0 - raw) * more * raw;
         if (ground - text).abs() < 1.0 / 256.0 {
             return (a * 255.0 + 0.5) as u8;
         }
-        let out = (linear(text) * a + linear(ground) * (1.0 - a)).powf(1.0 / gamma);
+        let out = (linear(text) * a + linear(ground) * (1.0 - a)).powf(1.0 / GAMMA);
         ((out - ground) / (text - ground) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
     })
 }
@@ -174,7 +174,7 @@ impl Fonts {
             };
             let family = ["Segoe UI Variable Text", "Segoe UI", "Inter"].into_iter().find(|f| there(f)).unwrap_or("Arial");
             Ok(Fonts { factory, family: wide(family), scale, formats: HashMap::new(), texts: HashMap::new(), masks: HashMap::new(),
-                       faces: HashMap::new(), tables: HashMap::new(), ink: (2.2, 0.5), tune: (0, true) })
+                       faces: HashMap::new(), tables: HashMap::new() })
         }
     }
 
@@ -278,9 +278,9 @@ impl Fonts {
     fn mask(&mut self, face: &IDWriteFontFace, size: f32, glyph: u16, sub: u8, lcd: bool) -> &Mask {
         let address = face.as_raw() as usize;
         self.faces.entry(address).or_insert_with(|| face.clone());
-        let (factory, grid) = (&self.factory, self.tune.0);
+        let factory = &self.factory;
         self.masks.entry((address, size.to_bits(), glyph, sub, lcd)).or_insert_with(|| {
-            unsafe { shape(factory, face, size, glyph, sub, lcd, grid) }.unwrap_or(Mask { left: 0, top: 0, width: 0, height: 0, data: Vec::new() })
+            unsafe { shape(factory, face, size, glyph, sub, lcd) }.unwrap_or(Mask { left: 0, top: 0, width: 0, height: 0, data: Vec::new() })
         })
     }
 
@@ -292,13 +292,12 @@ impl Fonts {
         for run in &text.runs {
             let ink = run.color.map_or(color, |own| Color { a: own.a * color.a, ..own });
             let light = ((ink.r as u32 * 54 + ink.g as u32 * 183 + ink.b as u32 * 19) >> 8) as u8 & 0xF0 | 0x08;
-            let ink_like = self.ink;
-            let table = *self.tables.entry(light).or_insert_with(|| contrast(light, ink_like));
+            let table = *self.tables.entry(light).or_insert_with(|| contrast(light));
             let strength = (ink.a * c.alpha as f32 * 256.0) as u32;
             let parts = [ink.r as u32, ink.g as u32, ink.b as u32];
             for &(glyph, gx, gy) in &run.glyphs {
                 let (px, py) = (left + gx, (top + gy + 0.5).floor() as i32);
-                let quarter = if self.tune.1 { ((px - px.floor()) * 4.0 + 0.5) as i32 } else if px - px.floor() >= 0.5 { 4 } else { 0 };
+                let quarter = ((px - px.floor()) * 4.0 + 0.5) as i32;
                 let (px, sub) = (px.floor() as i32 + quarter / 4, (quarter % 4) as u8);
                 if py + (run.size * 2.0) as i32 <= c.clip.1 || py - (run.size * 2.0) as i32 >= c.clip.3 {
                     continue;
@@ -337,7 +336,7 @@ impl Fonts {
     }
 }
 
-unsafe fn shape(factory: &IDWriteFactory2, face: &IDWriteFontFace, size: f32, glyph: u16, sub: u8, lcd: bool, grid: i32) -> Result<Mask> {
+unsafe fn shape(factory: &IDWriteFactory2, face: &IDWriteFontFace, size: f32, glyph: u16, sub: u8, lcd: bool) -> Result<Mask> {
     let (advance, offset) = (0f32, DWRITE_GLYPH_OFFSET::default());
     let run = DWRITE_GLYPH_RUN {
         fontFace: std::mem::ManuallyDrop::new(Some(face.clone())), fontEmSize: size, glyphCount: 1, glyphIndices: &glyph,
@@ -345,7 +344,7 @@ unsafe fn shape(factory: &IDWriteFactory2, face: &IDWriteFontFace, size: f32, gl
     };
     let smooth = if lcd { DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE } else { DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE };
     let made = factory.CreateGlyphRunAnalysis(&run, None, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
-                                              DWRITE_GRID_FIT_MODE(grid), smooth, sub as f32 / 4.0, 0.0);
+                                              DWRITE_GRID_FIT_MODE_DEFAULT, smooth, sub as f32 / 4.0, 0.0);
     drop(std::mem::ManuallyDrop::into_inner(run.fontFace));
     let made = made?;
     let read = |kind, per: i32| -> Result<Mask> {
