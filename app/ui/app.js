@@ -101,11 +101,12 @@ function question({ text: asked, item, fresh }) {
   }
   const box = add('section', 'turn', undefined, turns);
   if (item) {
-    const head = add('div', 'item', undefined, box);
+    const head = add('div', item.quest ? 'item quest' : 'item', undefined, box);
     add('b', '', item.name, head);
     if (item.note) add('span', '', item.note, head);
   }
-  if (!item || !/upgrade/i.test(asked)) {
+  const usual = item && (item.quest ? /^(\[[^\]]*\] )?What (do I do next for|is) this quest, and /.test(asked) : /upgrade/i.test(asked));
+  if (!usual) {                            // the heading says enough for the questions the key asks
     add('div', 'asked', item ? asked.replace(/^\[[^\]]*\]\s*/, '') : asked, box);
   }
   turn = { box, rows: [], words: add('div', 'text', undefined, box), full: '', shown: 0, done: false, failed: false };
@@ -122,6 +123,7 @@ const KINDS = ['UPGRADE', 'SIDEGRADE', 'SKIP', 'KEEP'];
 /* "VERDICT | set | KIND | reason", but also without the first word or with the middle two swapped. */
 function verdict(line) {
   const parts = line.split('|').map((p) => p.trim());
+  if (/^\W*PART$/i.test(parts[0]) && parts.length > 2) return { set: parts[1], reason: parts.slice(2).join(' | ') };
   if (/^\W*VERDICT\W*$/i.test(parts[0])) parts.shift();
   if (parts.length < 3) return null;
   const kinds = parts.slice(0, 2).map((p) => KINDS.indexOf(p.replace(/\W/g, '').toUpperCase()));
@@ -132,7 +134,7 @@ function verdict(line) {
 /* A verdict line still being written waits until it can be shown properly. */
 function unfinished(line) {
   const start = line.replace(/^\W+/, '');
-  return line.includes('|') || (start && ['VERDICT', ...KINDS].some((word) => word.startsWith(start.trim())));
+  return line.includes('|') || (start && ['VERDICT', 'PART', ...KINDS].some((word) => word.startsWith(start.trim())));
 }
 const MARKS = { UPGRADE: '\u2191 Upgrade', SIDEGRADE: '\u2194 Sidegrade', SKIP: '\u2715 Skip', KEEP: '\u2713 In use' };
 
@@ -143,9 +145,9 @@ function draw(t) {
     const m = verdict(line);
     if (m) {
       if (!t.rows[row]) {
-        const box = add('div', 'verdict', undefined, t.box);
+        const box = add('div', m.kind ? 'verdict' : 'verdict part', undefined, t.box);
         const name = add('div', '', m.set, box);
-        add('i', m.kind, MARKS[m.kind], name);
+        if (m.kind) add('i', m.kind, MARKS[m.kind], name);
         t.rows[row] = add('div', '', '', box);
         t.box.append(t.words);
       }

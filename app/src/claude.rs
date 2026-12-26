@@ -19,7 +19,13 @@ const SYSTEM: &str = "You answer questions from a player of World of Warcraft: F
     VERDICT | Tank, Farming | KEEP | Already in both sets. \
     The second part is the set heading as written. The third is UPGRADE, SIDEGRADE, SKIP, or KEEP when the set already uses this very item. \
     The fourth is the reason in under 18 words. \
-    After those lines, add at most one short sentence, only if it helps.";
+    After those lines, add at most one short sentence, only if it helps. \
+    Another exception: when the question asks what to do next for a linked quest, or whether a linked quest is worth doing, \
+    answer only with lines of three parts that start with the word PART. Example: \
+    PART | Next | Kill 4 more wolves, then talk to the hunter. \
+    For a quest in the log use the parts Next, Where, You have and Reward. For any other quest use About, Where, Reward and Worth it. \
+    You have is only for items the question says are in bags or banks. Leave out a part when there is nothing useful to say. \
+    In Reward, compare gear with the listed sets and name the best choice. Keep each part under 30 words.";
 
 pub enum Progress {
     Text(String),

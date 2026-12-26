@@ -50,6 +50,7 @@ type SharedAround = Mutex<Around>;
 struct Item {
     name: String,
     note: String,
+    quest: bool,
 }
 
 fn popup(app: &AppHandle) -> WebviewWindow {
@@ -172,7 +173,8 @@ fn begin(app: &AppHandle, id: String, body: &str) {
     if !details.is_empty() {
         app.state::<Shared>().lock().unwrap().details = details.to_string();
     }
-    let item = protocol::linked_item(body).map(|(name, note)| Item { name, note });
+    let item = protocol::linked_item(body).map(|(name, note)| Item { name, note, quest: false })
+        .or_else(|| protocol::linked_quest(body).map(|(name, note)| Item { name, note, quest: true }));
     start(app, id, true, protocol::shown_question(body), item, body.to_string(), model, effort);
 }
 

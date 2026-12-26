@@ -23,7 +23,9 @@ USING IT
    Quest item: same key. The box says right away whether a quest still needs
               it, using Questie's data. No copying needed for that part.
               Ready about 15-30 seconds after you log in.
-   Question:  same key while not over an item, or type /claude. Write it,
+   Quest:     the same key works on quests in your log and tracker.
+   Chat link: hover over an item or quest someone posted, press the key.
+   Question:  same key while not over any of those, or type /claude. Write it,
               Shift+click or Ctrl+click items to link them, Enter, Ctrl+C.
    Popup:     Ctrl+Shift+Space shows or hides the answers. Questions typed
               there use your character's details from your last question in

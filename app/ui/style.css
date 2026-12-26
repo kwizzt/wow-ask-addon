@@ -43,9 +43,11 @@ header button:hover { background: #34313a; color: var(--ink); }
 .asked { width: fit-content; max-width: 290px; margin: 0 16px 10px auto; padding: 8px 13px; border-radius: 13px; background: #3a3643; overflow-wrap: anywhere; }
 .item { padding: 0 16px 10px; }
 .item b { display: block; font-size: 17px; font-weight: 600; color: var(--item); }
+.item.quest b { color: #ffd36b; }
 .item span { font-size: 13px; color: var(--soft); }
 .verdict { display: flex; padding: 10px 16px; border-top: 1px solid var(--line); animation: rise .28s var(--ease); }
 .verdict > div:first-child { width: 100px; flex: none; padding-right: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.verdict.part > div:first-child { width: 84px; }
 .verdict i { display: block; font-size: 13px; font-style: normal; color: var(--soft); }
 .verdict .UPGRADE, .verdict .KEEP { color: var(--up); }
 .verdict .SKIP { color: var(--skip); }

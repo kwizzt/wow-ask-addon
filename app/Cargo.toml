@@ -1,6 +1,6 @@
 [package]
 name = "ask-claude"
-version = "0.9.1"
+version = "0.10.0"
 edition = "2021"
 description = "Ask Claude about WoW Forever, over the game (unofficial)"
 

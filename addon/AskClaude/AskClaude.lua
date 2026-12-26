@@ -1,12 +1,16 @@
 -- Ask Claude: builds a marked block of text for you to copy. The Ask Claude app
 -- answers it over the game. It never touches the network or the clipboard itself.
 
-BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item, or type"
+BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item or quest, or type"
 BINDING_NAME_ASKCLAUDE_OPEN = "Type a question"
 
 local HOVER_QUESTION = "What is this item for, and can I safely destroy or sell it? If it is left over from a quest, use the quest check below."
 local GEAR_QUESTION = "Is this an upgrade for any of my equipment sets? Give one verdict for each set heading under the item, with what I'd gain and lose."
 local WORN_QUESTION = "Is this an upgrade over what I'm wearing? Say what I'd gain and lose."
+local LINKED_ITEM_QUESTION = "What is this item, and is it worth getting for me?"
+local MY_QUEST_QUESTION = "What do I do next for this quest, and which reward should I pick?"
+local LINKED_QUEST_QUESTION = "What is this quest, and is it worth doing for me?"
+local OTHER_QUESTION = "What is this, and is it useful to me?"
 local MAX_LINKS = 5
 local MAX_STORED = 200 -- different items listed for each bag or bank list
 
@@ -251,12 +255,19 @@ local function completedIDs()
 end
 
 local quickCheck -- the verdict for the window, set while a question is built
+local fromChat = false -- whether the question is about a link someone posted, not something you own
 
 local function describeQuestUse(link, id, parts)
 	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 	local _, _, _, _, _, classID = try(instant, link)
 	local name = try(C_Item and C_Item.GetItemNameByID, id)
 	local verdict, lines, unknown = questCheck(id, usable(name) and plain(name) or "", classID)
+	if fromChat then
+		-- Keeping or destroying it isn't your problem, but a quest of yours wanting it is good to know.
+		local wanted = verdict:match("^KEEP%. (.*)")
+		if not wanted then return end
+		verdict, unknown = "USEFUL. " .. wanted, false
+	end
 	quickCheck = verdict
 	parts[#parts + 1] = "\nQuest check by the addon: " .. verdict
 	if #lines > 0 then parts[#parts + 1] = table.concat(lines, "\n") end
@@ -348,18 +359,8 @@ local function ownedLink(id)
 	return "item:" .. id, false
 end
 
-local function describeItem(link, parts)
-	local id = idOf(link)
-	local text = tooltipText(link)
-	parts[#parts + 1] = "\nLinked item (ID " .. (id or "?") .. "):\n" .. text
-	if id then hoverNotes(id, text, parts) end
-	local slots = slotsFor(link)
-	if not slots then
-		if id then describeQuestUse(link, id, parts) end
-		return
-	end
-
-	local covered = {} -- item ID -> the sets already described with it
+-- What each set and you yourself use in these slots. covered: item ID -> the set already described with it
+local function compareGear(id, slots, parts, covered)
 	for _, set in ipairs(groupSets(slots)) do
 		local found = false
 		for _, slot in ipairs(slots) do
@@ -392,50 +393,18 @@ local function describeItem(link, parts)
 	end
 end
 
-local function describeQuest(link, parts)
-	local id = tonumber(link:match("quest:(%d+)"))
-	parts[#parts + 1] = "\nLinked quest (ID " .. (id or "?") .. "):\n" .. tooltipText(link)
-	if not (id and C_QuestLog) then return end
-	for _, o in ipairs(try(C_QuestLog.GetQuestObjectives, id) or {}) do
-		if usable(o.text) then
-			parts[#parts + 1] = "Objective: " .. plain(o.text) .. (o.finished and " (done)" or "")
-		end
+local function describeItem(link, parts)
+	local id = idOf(link)
+	local text = tooltipText(link)
+	parts[#parts + 1] = "\nLinked item (ID " .. (id or "?") .. "):\n" .. text
+	if id then hoverNotes(id, text, parts) end
+	local slots = slotsFor(link)
+	if not slots then
+		if id then describeQuestUse(link, id, parts) end
+		return
 	end
+	compareGear(id, slots, parts, {})
 end
-
-local function character()
-	local parts = {}
-	local race, class = try(UnitRace, "player"), try(UnitClass, "player")
-	parts[#parts + 1] = string.format("\nCharacter: level %s %s %s", tostring(try(UnitLevel, "player") or "?"), plain(race), plain(class))
-	local zone = try(GetRealZoneText)
-	if usable(zone) then parts[#parts + 1] = "Zone: " .. plain(zone) end
-	if GetProfessions and GetProfessionInfo then
-		local names = {}
-		local a, b = try(GetProfessions)
-		for _, index in pairs({a, b}) do
-			local name, _, rank = try(GetProfessionInfo, index)
-			if usable(name) then names[#names + 1] = plain(name) .. " " .. tostring(rank or "") end
-		end
-		if #names > 0 then parts[#parts + 1] = "Professions: " .. table.concat(names, ", ") end
-	end
-	local gear = {}
-	for slot = 1, 18 do
-		local link = slot ~= 4 and try(GetInventoryItemLink, "player", slot)
-		if usable(link) then gear[#gear + 1] = plain(link) end
-	end
-	if #gear > 0 then parts[#parts + 1] = "Equipped gear: " .. table.concat(gear, ", ") end
-	for _, set in ipairs(comparedSets()) do
-		local names = {}
-		for slot = 1, 18 do
-			local id = set.items[slot]
-			local name = id and try(C_Item and C_Item.GetItemNameByID, id)
-			if usable(name) then names[#names + 1] = plain(name) end
-		end
-		parts[#parts + 1] = "Equipment set \"" .. set.name .. "\": " .. table.concat(names, ", ")
-	end
-	return table.concat(parts, "\n")
-end
-
 -- Bags and banks as Syndicator (Baganator's data addon) last saw them, for every
 -- character it has recorded and only through its public functions.
 local function eachItem(containers, fn)
@@ -518,6 +487,231 @@ local function whereIs(id)
 	return "\nWhere I have " .. (usable(name) and plain(name) or "this item") .. ": " .. (#out > 0 and table.concat(out, ", ") or "nowhere in recorded bags or banks")
 end
 
+-- Who starts or ends a quest: {npcs, objects, items} becomes "Mistress Nagmara in Blackrock Depths".
+local function whoIs(list)
+	local out = {}
+	if type(list) ~= "table" then return nil end
+	local function place(zone, spawns)
+		local name = type(zone) == "number" and zone > 0 and try(C_Map and C_Map.GetAreaInfo, zone)
+		if not usable(name) then return "" end
+		local at = type(spawns) == "table" and type(spawns[zone]) == "table" and spawns[zone][1]
+		local x, y = type(at) == "table" and at[1], type(at) == "table" and at[2]
+		return " in " .. plain(name) .. (x and y and x > 0 and string.format(" (%d, %d)", x, y) or "")
+	end
+	for kind, database in ipairs({"Npc", "Object", "Item"}) do
+		eachOf(questDB[database] and list[kind], function(id)
+			local name = field(database, id, "name")
+			if #out < 3 and usable(name) then
+				if kind == 3 then
+					out[#out + 1] = "the item " .. plain(name)
+				else
+					out[#out + 1] = plain(name) .. place(field(database, id, "zoneID"), field(database, id, "spawns"))
+				end
+			end
+		end)
+	end
+	return #out > 0 and table.concat(out, " or ") or nil
+end
+
+local function questName(id)
+	local name = try(C_QuestLog and C_QuestLog.GetTitleForQuestID, id)
+	if not usable(name) and questDB then name = field("Quest", id, "name") end
+	return usable(name) and plain(name) or nil
+end
+
+-- The earlier quest that still has to be done, if there is one.
+local function questBefore(id)
+	local first, any = nil, false
+	eachOf(field("Quest", id, "preQuestSingle"), function(q)
+		if isDone(math.abs(q)) then any = true else first = first or math.abs(q) end
+	end)
+	if any then first = nil end -- one of these is enough
+	eachOf(field("Quest", id, "preQuestGroup"), function(q)
+		if q > 0 and not isDone(q) then first = first or q end
+	end)
+	return first
+end
+
+-- Returns the line for the box, and the same in a few words for Claude.
+local function questStatus(id, log)
+	local known = questDB and usable(field("Quest", id, "name"))
+	if log[id] then
+		local left, done, total = {}, 0, 0
+		for _, o in ipairs(try(C_QuestLog.GetQuestObjectives, id) or {}) do
+			if usable(o.text) then
+				total = total + 1
+				if o.finished then done = done + 1 else left[#left + 1] = plain(o.text) end
+			end
+		end
+		if try(C_QuestLog.ReadyForTurnIn, id) == true or (total > 0 and done == total) then
+			local who = known and whoIs(field("Quest", id, "finishedBy"))
+			return "READY TO TURN IN. " .. (who and "Go to " .. who .. "." or "Every part is done."), "in my log, ready to turn in"
+		end
+		return "IN YOUR LOG. " .. (#left > 0 and "Left: " .. table.concat(left, ", ") or "You haven't finished it yet."),
+			"in my log" .. (total > 0 and string.format(", %d of %d parts done", done, total) or "")
+	end
+	if not known then
+		if isDone(id) then return "ALREADY DONE. You have completed this quest.", "already completed" end
+		return "UNKNOWN. " .. (questDB and "Questie's database doesn't have this quest."
+			or "Questie's database isn't loaded, so I can't tell if you can do it."), "not in my log"
+	end
+	local state = questState(id, log)
+	if state == "done" then return "ALREADY DONE. You have completed this quest.", "already completed" end
+	if state == "closed" then return "NO LONGER AVAILABLE. You did another quest that replaces it.", "no longer available to me" end
+	if state == "other" then return "NOT FOR YOU. It's for another race or class.", "not for my race or class" end
+	local who = whoIs(field("Quest", id, "startedBy"))
+	local starts = who and "Starts with " .. who .. "." or ""
+	local need, level = field("Quest", id, "requiredLevel"), try(UnitLevel, "player")
+	if type(need) == "number" and type(level) == "number" and need > level then
+		return "NEEDS LEVEL " .. need .. ". " .. starts, "not started, needs level " .. need
+	end
+	local before = questBefore(id)
+	if before then
+		local name = questName(before) or ("quest " .. before)
+		if name == questName(id) then name = "the earlier part, also called " .. name end
+		return "NOT YET. First finish " .. name .. ".", "not started, first needs " .. name
+	end
+	return "YOU CAN PICK THIS UP. Not in your log yet. " .. starts, "not started, can be picked up"
+end
+
+-- Rewards, from your quest log or from the quest giver's window.
+local function questRewards(id, logged, parts)
+	local lists, money, answered = {}, nil, false
+	local function read(kind, count, info, link)
+		local list = {kind = kind}
+		answered = answered or type(count) == "number"
+		for i = 1, math.min(type(count) == "number" and count or 0, 6) do
+			local name, _, amount, _, _, itemID = try(info, i)
+			local full = try(link, i)
+			itemID = idOf(full) or (type(itemID) == "number" and itemID) or nil
+			if itemID then
+				list[#list + 1] = {id = itemID, link = usable(full) and full or ("item:" .. itemID), amount = amount,
+					name = usable(name) and plain(name) or ("item " .. itemID)}
+			end
+		end
+		if #list > 0 then lists[#lists + 1] = list end
+	end
+	if logged then
+		-- The game only answers for the selected quest, so select it for a moment.
+		local before = try(C_QuestLog.GetSelectedQuest)
+		try(C_QuestLog.SetSelectedQuest, id)
+		read("Choose one of these rewards", try(GetNumQuestLogChoices, id, true), function(i) return GetQuestLogChoiceInfo(i, id) end,
+			function(i) return GetQuestLogItemLink("choice", i) end)
+		read("You always get", try(GetNumQuestLogRewards, id), function(i) return GetQuestLogRewardInfo(i, id) end,
+			function(i) return GetQuestLogItemLink("reward", i) end)
+		money = try(GetQuestLogRewardMoney, id)
+		if type(before) == "number" and before > 0 then try(C_QuestLog.SetSelectedQuest, before) end
+	elseif QuestFrame and QuestFrame:IsShown() and try(GetQuestID) == id then
+		read("Choose one of these rewards", try(GetNumQuestChoices), function(i) return GetQuestItemInfo("choice", i) end,
+			function(i) return GetQuestItemLink("choice", i) end)
+		read("You always get", try(GetNumQuestRewards), function(i) return GetQuestItemInfo("reward", i) end,
+			function(i) return GetQuestItemLink("reward", i) end)
+		money = try(GetRewardMoney)
+	else
+		return
+	end
+	local covered = {}
+	for _, list in ipairs(lists) do
+		parts[#parts + 1] = "\n" .. list.kind .. ":"
+		for _, item in ipairs(list) do
+			local slots = slotsFor(item.link)
+			if slots then
+				parts[#parts + 1] = "\nReward item (ID " .. item.id .. "):\n" .. tooltipText(item.link)
+				compareGear(item.id, slots, parts, covered)
+			else
+				parts[#parts + 1] = "- " .. item.name .. ((tonumber(item.amount) or 1) > 1 and " x" .. item.amount or "")
+			end
+		end
+	end
+	if type(money) == "number" and money > 0 then
+		parts[#parts + 1] = string.format("\nMoney reward: %dg %ds", math.floor(money / 10000), math.floor(money / 100) % 100)
+	elseif #lists == 0 and answered then
+		parts[#parts + 1] = "\nRewards: no items or money"
+	end
+end
+
+local function describeQuest(link, parts)
+	local id = tonumber(link:match("quest:(%d+)"))
+	if not id then parts[#parts + 1] = "\nLinked quest:\n" .. tooltipText(link) return end
+	local log = readQuestLog()
+	local verdict, status = questStatus(id, log)
+	quickCheck = quickCheck or verdict
+	local about = {"\nLinked quest (ID " .. id .. "):", log[id] or questName(id) or "Unknown name"}
+	local function add(text) about[#about + 1] = text end
+	if questDB then
+		local level, need = field("Quest", id, "questLevel"), field("Quest", id, "requiredLevel")
+		if type(level) == "number" and level > 0 then
+			add("Level " .. level .. " quest" .. (type(need) == "number" and need > 0 and ", from level " .. need or ""))
+		end
+	end
+	add("My status: " .. status)
+	for _, o in ipairs(log[id] and try(C_QuestLog.GetQuestObjectives, id) or {}) do
+		if usable(o.text) then add("Objective: " .. plain(o.text) .. (o.finished and " (done)" or "")) end
+	end
+	local index = log[id] and try(C_QuestLog.GetLogIndexForQuestID, id)
+	local story, goal = nil, nil
+	if index then story, goal = try(GetQuestLogQuestText, index) end
+	if usable(goal) then
+		add("Goal: " .. trim(plain(goal)):gsub("%s*\n%s*", " "))
+	elseif questDB then
+		eachOf(field("Quest", id, "objectivesText"), function(text)
+			if usable(text) then add("Goal: " .. trim(plain(text)):gsub("%s*\n%s*", " ")) end
+		end)
+	end
+	if usable(story) then add("Quest text: " .. trim(plain(story)):gsub("%s*\n%s*", " "):sub(1, 900)) end
+	if questDB then
+		local from, to = whoIs(field("Quest", id, "startedBy")), whoIs(field("Quest", id, "finishedBy"))
+		if from then add("Starts with: " .. from) end
+		if to then add("Turn in to: " .. to) end
+	end
+	parts[#parts + 1] = table.concat(about, "\n")
+	-- With "Send bags and banks" on: where you have what it asks for.
+	if AskClaudeDB.storage and questDB then
+		local objectives, count = field("Quest", id, "objectives"), 0
+		eachOf(type(objectives) == "table" and objectives[3], function(o)
+			local place = count < 8 and type(o) == "table" and type(o[1]) == "number" and whereIs(o[1])
+			if place then
+				count = count + 1
+				parts[#parts + 1] = place
+			end
+		end)
+	end
+	questRewards(id, log[id] ~= nil, parts)
+end
+
+local function character()
+	local parts = {}
+	local race, class = try(UnitRace, "player"), try(UnitClass, "player")
+	parts[#parts + 1] = string.format("\nCharacter: level %s %s %s", tostring(try(UnitLevel, "player") or "?"), plain(race), plain(class))
+	local zone = try(GetRealZoneText)
+	if usable(zone) then parts[#parts + 1] = "Zone: " .. plain(zone) end
+	if GetProfessions and GetProfessionInfo then
+		local names = {}
+		local a, b = try(GetProfessions)
+		for _, index in pairs({a, b}) do
+			local name, _, rank = try(GetProfessionInfo, index)
+			if usable(name) then names[#names + 1] = plain(name) .. " " .. tostring(rank or "") end
+		end
+		if #names > 0 then parts[#parts + 1] = "Professions: " .. table.concat(names, ", ") end
+	end
+	local gear = {}
+	for slot = 1, 18 do
+		local link = slot ~= 4 and try(GetInventoryItemLink, "player", slot)
+		if usable(link) then gear[#gear + 1] = plain(link) end
+	end
+	if #gear > 0 then parts[#parts + 1] = "Equipped gear: " .. table.concat(gear, ", ") end
+	for _, set in ipairs(comparedSets()) do
+		local names = {}
+		for slot = 1, 18 do
+			local id = set.items[slot]
+			local name = id and try(C_Item and C_Item.GetItemNameByID, id)
+			if usable(name) then names[#names + 1] = plain(name) end
+		end
+		parts[#parts + 1] = "Equipment set \"" .. set.name .. "\": " .. table.concat(names, ", ")
+	end
+	return table.concat(parts, "\n")
+end
+
 -- The app looks for the first line of this, to send only the newest copy to Claude.
 local function storage()
 	local out = {"\nWhat I have stored (banks as of each character's last visit):"}
@@ -564,7 +758,8 @@ local TYPE_WIDTH, TYPE_HEIGHT, COPY_WIDTH = 500, 152, 380
 local GOLD, WHITE, SOFT = {1, 0.82, 0}, {1, 1, 1}, {0.75, 0.72, 0.65}
 local GREEN, YELLOW = {0.25, 1, 0.25}, {1, 0.9, 0.3}
 local BOOK = "Interface\\Icons\\INV_Misc_Book_09"
-local ASK_HINT = "Type a question. Shift+click or Ctrl+click an item to link it."
+local NOTE = "Interface\\Icons\\INV_Misc_Note_01"
+local ASK_HINT = "Type a question. Shift+click or Ctrl+click an item or quest to link it."
 
 local frame, typing, box, scroll, hint -- the box and its typing side
 local copying, copyBox, itemIcon, itemEdge, itemName, asked, checkCard, checkHead, checkText, press, bigText
@@ -611,15 +806,33 @@ end
 -- Icon, colour, name and short wording for the top of the box.
 local function headline(question)
 	local link = question:match("|H(item:.-)|h")
-	if not link then return BOOK, GOLD, "Your question", trim(plain(question)) end
+	if not link then
+		local kind, name = question:match("|H(%a+):.-|h%[?(.-)%]?|h")
+		if not kind then return BOOK, GOLD, "Your question", trim(plain(question)) end
+		local words = trim(plain(trim((question:gsub("|c[^|]*|H.-|h.-|h|r", "", 1)))))
+		if words == MY_QUEST_QUESTION then words = "What do I do next, and which reward?"
+		elseif words == LINKED_QUEST_QUESTION then words = "What is this quest, and is it worth doing?" end
+		return kind == "quest" and NOTE or BOOK, GOLD, plain(name), words
+	end
 	local icon, color = itemLook(link)
 	local name = question:match("|Hitem:.-|h%[?(.-)%]?|h") or "?"
 	-- The item is named above, so leave it out of the wording.
 	local words = trim(plain(trim((question:gsub("|c[^|]*|Hitem:.-|h.-|h|r", "", 1)))))
 	if words:find(GEAR_QUESTION, 1, true) then words = "Is this an upgrade for my sets?"
 	elseif words:find(WORN_QUESTION, 1, true) then words = "Is this an upgrade?"
-	elseif words:find(HOVER_QUESTION, 1, true) then words = "What is this for, and can I get rid of it?" end
+	elseif words:find(HOVER_QUESTION, 1, true) then words = "What is this for, and can I get rid of it?"
+	elseif words:find(LINKED_ITEM_QUESTION, 1, true) then words = "What is this, and is it worth getting?" end
 	return icon, color, name, words
+end
+
+local function checkColor(verdict)
+	for _, start in ipairs({"KEEP", "USEFUL", "IN YOUR LOG", "NOT YET", "NEEDS LEVEL"}) do
+		if verdict:find("^" .. start) then return YELLOW end
+	end
+	for _, start in ipairs({"PROBABLY SAFE", "YOU CAN", "READY"}) do
+		if verdict:find("^" .. start) then return GREEN end
+	end
+	return WHITE
 end
 
 local function refreshHint()
@@ -655,10 +868,10 @@ local function showCopy(question, verdict, typed)
 
 	checkCard:SetShown(verdict ~= nil)
 	if verdict then
-		local head, rest = verdict:match("^([%u%s]+)%.%s*(.*)$")
+		local head, rest = verdict:match("^([%u%d%s]+)%.%s*(.*)$")
 		head = head and head:sub(1, 1) .. head:sub(2):lower() or "Quick check"
 		checkHead:SetText(head)
-		paint(checkHead, verdict:find("^KEEP") and YELLOW or verdict:find("^PROBABLY SAFE") and GREEN or WHITE)
+		paint(checkHead, checkColor(verdict))
 		checkText:SetText(rest or verdict)
 		local height = 10 + checkHead:GetStringHeight() + 3 + checkText:GetStringHeight() + 10
 		checkCard:SetHeight(height)
@@ -678,7 +891,7 @@ local function ask(question, typed)
 	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
 	quickCheck = nil
 	payload = wrap(newID(), choiceLine() .. buildBody(question, typed))
-	hovered = nil
+	hovered, fromChat = nil, false
 	showCopy(question, quickCheck, typed)
 end
 
@@ -745,6 +958,8 @@ local function newEditBox(parent, width)
 	area:SetScrollChild(edit)
 	return edit, area
 end
+
+local watchLinks -- set below
 
 local function buildTyping()
 	typing = CreateFrame("Frame", nil, frame)
@@ -827,6 +1042,12 @@ local function buildTyping()
 				AskClaudeDB.sets[set.name] = not compared
 			end)
 		end
+		root:CreateDivider()
+		root:CreateTitle("When hovering")
+		root:CreateCheckbox("Show tooltips for chat links", function() return not AskClaudeDB.noTips end,
+			function() AskClaudeDB.noTips = not AskClaudeDB.noTips or nil end)
+		root:CreateCheckbox("Show the Ask Claude key", function() return not AskClaudeDB.noHint end,
+			function() AskClaudeDB.noHint = not AskClaudeDB.noHint or nil end)
 	end)
 end
 
@@ -928,33 +1149,132 @@ function AskClaude_Open()
 	showTyping()
 end
 
--- One key for both: over an item it asks about it, anywhere else you can type.
+---------------------------------------------------------------------------
+-- What the mouse is over: links in chat, items anywhere, quests in the log and tracker
+---------------------------------------------------------------------------
+local ASKABLE = {item = true, quest = true, spell = true, enchant = true, achievement = true, currency = true}
+local chatLink -- {link = ..., frame = ...} while the mouse is over a link in chat
+local clickedLink -- the last link you clicked, shown in the game's own pinned tooltip
+
+-- The whole coloured link, from the two pieces the game passes around.
+local function fullLink(link, text)
+	if not (usable(link) and ASKABLE[link:match("^(%a+):") or ""]) then return nil end
+	if not usable(text) then return nil end
+	if text:find("|H", 1, true) then text = text:match("|h(.-)|h") or "?" end
+	text = plain(text)
+	return "|cffffffff|H" .. link .. "|h" .. (text:find("^%[") and text or "[" .. text .. "]") .. "|h|r"
+end
+
+local function addKeyHint(tooltip)
+	if AskClaudeDB.noHint then return end
+	local key = try(GetBindingKey, "ASKCLAUDE_HOVER")
+	if not usable(key) then return end
+	local name = try(GetBindingText, key)
+	tooltip:AddLine((usable(name) and name or key) .. ": Ask Claude", 0.56, 0.85, 0.79)
+	tooltip:Show() -- makes room for the line
+end
+
+local function overChatLink(_, chat, link, text)
+	local full = fullLink(link, text)
+	chatLink = full and {link = full, frame = chat} or nil
+	if not full or AskClaudeDB.noTips then return end
+	GameTooltip:SetOwner(chat, "ANCHOR_CURSOR_RIGHT")
+	if pcall(GameTooltip.SetHyperlink, GameTooltip, link) then
+		GameTooltip:Show()
+		addKeyHint(GameTooltip)
+	else
+		GameTooltip:Hide()
+	end
+end
+
+local function leftChatLink(_, chat)
+	chatLink = nil
+	if GameTooltip:GetOwner() == chat then GameTooltip:Hide() end
+end
+
+local function mouseIsOver(what)
+	return what and what:IsShown() and what:IsMouseOver()
+end
+
+local function number(v)
+	if issecretvalue and issecretvalue(v) then return nil end
+	return type(v) == "number" and v > 0 and v or nil
+end
+
+-- Walks up from whatever is under the mouse until something knows its quest.
+local function questUnderMouse()
+	for _, spot in ipairs(try(GetMouseFoci) or {}) do
+		local depth = 0
+		while type(spot) == "table" and depth < 12 do
+			if try(spot.IsForbidden, spot) then break end
+			if spot == QuestFrame then return number(try(GetQuestID)) end
+			local id = number(spot.questID) or type(spot.info) == "table" and number(spot.info.questID)
+			-- The game's tracker, then Questie's.
+			if not id and type(spot.parentModule) == "table" and try(spot.parentModule.MatchesTag, spot.parentModule, "quest") then
+				id = number(spot.id)
+			end
+			id = id or type(spot.Quest) == "table" and number(spot.Quest.Id)
+			if id then return id end
+			spot, depth = try(spot.GetParent, spot), depth + 1
+		end
+	end
+end
+
+-- Returns the link, and whether it was posted in chat rather than something of yours.
+local function hoveredLink()
+	if chatLink and mouseIsOver(chatLink.frame) then return chatLink.link, true end
+	if clickedLink and mouseIsOver(ItemRefTooltip) then return clickedLink, true end
+	if GameTooltip:IsShown() then
+		local _, link = try(TooltipUtil and TooltipUtil.GetDisplayedItem, GameTooltip)
+		if not usable(link) then _, link = try(GameTooltip.GetItem, GameTooltip) end
+		if usable(link) then return link, false end
+	end
+	local quest = questUnderMouse()
+	if quest then
+		return string.format("|cffffff00|Hquest:%d:%d|h[%s]|h|r", quest, number(questDB and field("Quest", quest, "questLevel")) or 0,
+			readQuestLog()[quest] or questName(quest) or "Quest " .. quest), false
+	end
+end
+
+-- One key for everything: it asks about what the mouse is over, and anywhere else you can type.
 function AskClaude_AskHovered()
-	local link
-	if TooltipUtil and TooltipUtil.GetDisplayedItem then
-		local _, l = try(TooltipUtil.GetDisplayedItem, GameTooltip)
-		link = l
-	end
-	if not usable(link) and GameTooltip.GetItem then
-		local _, l = try(GameTooltip.GetItem, GameTooltip)
-		link = l
-	end
-	if not (usable(link) and GameTooltip:IsShown()) then AskClaude_Open() return end
+	local link, posted = hoveredLink()
+	if not link then AskClaude_Open() return end
+	local kind, id = link:match("|H(%a+):(%d+)")
 	local lines = {}
-	for i = 2, try(GameTooltip.NumLines, GameTooltip) or 0 do
-		local left = _G["GameTooltipTextLeft" .. i]
-		local text = left and trim(plain(try(left.GetText, left)))
-		if text and text ~= "" then lines[#lines + 1] = text end
+	if GameTooltip:IsShown() then
+		for i = 2, try(GameTooltip.NumLines, GameTooltip) or 0 do
+			local left = _G["GameTooltipTextLeft" .. i]
+			local text = left and trim(plain(try(left.GetText, left)))
+			if text and text ~= "" and not text:find(": Ask Claude$") then lines[#lines + 1] = text end
+		end
+	end
+	local question = OTHER_QUESTION
+	if kind == "quest" then
+		question = readQuestLog()[tonumber(id)] and MY_QUEST_QUESTION or LINKED_QUEST_QUESTION
+	elseif kind == "item" then
+		if slotsFor(link) then
+			question = #comparedSets() > 0 and GEAR_QUESTION or WORN_QUESTION
+		else
+			question = posted and LINKED_ITEM_QUESTION or HOVER_QUESTION
+		end
 	end
 	if not frame then build() end
 	C_Timer.After(0, function()
-		hovered = {id = idOf(link), lines = lines}
-		local question = HOVER_QUESTION
-		if slotsFor(link) then
-			question = #comparedSets() > 0 and GEAR_QUESTION or WORN_QUESTION
-		end
+		hovered, fromChat = {id = kind == "item" and idOf(link) or nil, lines = lines}, posted
 		ask(link .. " " .. question, false)
 	end)
+end
+
+function watchLinks()
+	if EventRegistry then
+		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkEnter", overChatLink, "AskClaude")
+		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkLeave", leftChatLink, "AskClaude")
+		EventRegistry:RegisterCallback("QuestMapLogTitleButton.OnEnter", function() addKeyHint(GameTooltip) end, "AskClaude")
+	end
+	if SetItemRef then
+		hooksecurefunc("SetItemRef", function(link, text) clickedLink = fullLink(link, text) or clickedLink end)
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -972,6 +1292,7 @@ loader:SetScript("OnEvent", function(self, _, name)
 	-- Shift+click. Either name may be the one the game uses.
 	if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
 	if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
+	watchLinks()
 	-- Ctrl+click.
 	if HandleModifiedItemClick then
 		hooksecurefunc("HandleModifiedItemClick", function(link)

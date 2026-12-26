@@ -78,6 +78,17 @@ pub fn linked_item(body: &str) -> Option<(String, String)> {
     Some((name, notes.join(", ")))
 }
 
+/// Name and a short note for the first linked quest, if there is one.
+pub fn linked_quest(body: &str) -> Option<(String, String)> {
+    let start = body.find("\nLinked quest (ID ")? + 1;
+    let mut lines = body[start..].lines().skip(1).take_while(|l| !l.trim().is_empty());
+    let name = lines.next()?.trim().to_string();
+    let status = lines.find_map(|l| l.strip_prefix("My status: "))?.replace("in my log", "in your log").replace(" to me", " to you").replace("my race", "your race");
+    let mut letters = status.chars();
+    let note = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default();
+    Some((name, note))
+}
+
 /// The question as shown in the chat, without the addon's extra wording.
 pub fn shown_question(body: &str) -> String {
     let line = body.lines().next().unwrap_or("").trim_start_matches("Question: ").trim();
@@ -156,6 +167,9 @@ mod tests {
                     Linked item (ID 9):\nFlameslash Crescent\nTwo-Hand  Axe\n(50.6 damage per second)\nRequires Level 54\n\nCharacter: level 54";
         assert_eq!(linked_item(body), Some(("Flameslash Crescent".into(), "50.6 DPS, needs level 54".into())));
         assert_eq!(shown_question(body), "[Flameslash Crescent] Is this an upgrade for any of my equipment sets?");
+        let quest = "Question: [Rock Hunt] What next?\n\nLinked quest (ID 77):\nRock Hunt\nLevel 54 quest\nMy status: in my log, 1 of 2 parts done\nGoal: x";
+        assert_eq!(linked_quest(quest), Some(("Rock Hunt".into(), "In your log, 1 of 2 parts done".into())));
+        assert_eq!((linked_quest(body), linked_item(quest)), (None, None));
         assert_eq!(shown_question("Question: Where? And why?"), "Where? And why?");
         assert_eq!(clean("## Hi\n\n\n\n**Yes**, `x`\n"), "Hi\n\nYes, x");
     }

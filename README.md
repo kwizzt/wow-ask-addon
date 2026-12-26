@@ -23,7 +23,9 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 ## Use it
 
 - **An item:** hover over it, press your key, then Ctrl+C. The answer opens in a small window over the game, and you can keep chatting there. Play in windowed fullscreen so it stays visible.
-- **Any question:** press the same key while not over an item, type it, press Enter, then Ctrl+C.
+- **A quest:** the same key works on quests in your log and tracker.
+- **Links in chat:** hover over an item or quest someone posted and press the key. No need to click it.
+- **Any question:** press the same key while not over any of those, type it, press Enter, then Ctrl+C.
 - **Bring the answers back:** Ctrl+Shift+Space, which you can change in the app's Settings.
 
 ## Good to know

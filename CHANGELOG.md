@@ -1,5 +1,12 @@
 # Changes
 
+## 0.10.0
+
+- Your key now works on links people post in chat, on quests in your quest log and tracker (Questie's too), and in a quest giver's window.
+- Hovering over a chat link shows its tooltip, with a reminder of your key. Turn either off in the menu next to Send.
+- For a quest, the box shows right away what's left to do, or whether you can pick it up. Needs Questie for quests that aren't in your log.
+- Quest answers come in parts: what to do next, where, what you already have, and which reward suits your sets.
+
 ## 0.9.1
 
 - Fixed: verdicts sometimes showed as plain text instead of colored rows.
