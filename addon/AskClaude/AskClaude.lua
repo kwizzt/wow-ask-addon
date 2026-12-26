@@ -769,32 +769,6 @@ local lastLink, lastLinkTime
 
 local function complain(text) UIErrorsFrame:AddMessage(text, 1, 0.1, 0.1) end
 
--- The choices the app accepts. Nothing picked means the app's own choice applies.
-local MODELS = {{"haiku", "Haiku"}, {"sonnet", "Sonnet"}, {"opus", "Opus"}}
-local EFFORTS = {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Xhigh"}, {"max", "Max"}}
-
-local function nameOf(list, value)
-	for _, choice in ipairs(list) do
-		if choice[1] == value then return choice[2] end
-	end
-end
-
-local function choiceText()
-	local model, effort = nameOf(MODELS, AskClaudeDB.model), nameOf(EFFORTS, AskClaudeDB.effort)
-	if model and effort then return model .. ", " .. effort:lower() end
-	return model or (effort and effort .. " effort") or "App's choice"
-end
-
--- The first line of the block, read by the app and not passed on to Claude. The time of the
--- pick lets the app tell a new pick from an old one it has already taken over.
-local function choiceLine()
-	local out = {}
-	if nameOf(MODELS, AskClaudeDB.model) then out[#out + 1] = "model=" .. AskClaudeDB.model end
-	if nameOf(EFFORTS, AskClaudeDB.effort) then out[#out + 1] = "effort=" .. AskClaudeDB.effort end
-	if #out > 0 and AskClaudeDB.picked then out[#out + 1] = "picked=" .. AskClaudeDB.picked end
-	return #out > 0 and ("Options: " .. table.concat(out, " ") .. "\n") or ""
-end
-
 local function paint(text, color) text:SetTextColor(color[1], color[2], color[3]) end
 
 local function itemLook(link)
@@ -892,7 +866,7 @@ end
 local function ask(question, typed)
 	if InCombatLockdown() then complain("Ask Claude can't be used in combat.") return end
 	quickCheck = nil
-	payload = wrap(newID(), choiceLine() .. buildBody(question, typed))
+	payload = wrap(newID(), buildBody(question, typed))
 	hovered, fromChat = nil, false
 	showCopy(question, quickCheck, typed)
 end
@@ -1016,27 +990,12 @@ local function buildTyping()
 	button:SetScript("OnClick", send)
 
 	local menu = CreateFrame("DropdownButton", nil, typing, "WowStyle1DropdownTemplate")
-	menu:SetWidth(150)
+	menu:SetWidth(110)
 	menu:SetPoint("RIGHT", button, "LEFT", -8, 0)
-	menu:SetSelectionText(choiceText)
+	menu:SetSelectionText(function() return "Options" end)
 	menu:SetupMenu(function(_, root)
-		root:CreateRadio("Use the app's choice", function()
-			return not (AskClaudeDB.model or AskClaudeDB.effort)
-		end, function() AskClaudeDB.model, AskClaudeDB.effort = nil, nil end)
-		for _, group in ipairs({{"Model", "model", MODELS}, {"Thinking effort", "effort", EFFORTS}}) do
-			local title, key, list = unpack(group)
-			root:CreateDivider()
-			root:CreateTitle(title)
-			for _, choice in ipairs(list) do
-				root:CreateRadio(choice[2], function(v) return AskClaudeDB[key] == v end,
-					function(v) AskClaudeDB[key], AskClaudeDB.picked = v, time() end, choice[1])
-			end
-		end
 		local sets = equipmentSets()
-		if #sets > 0 then
-			root:CreateDivider()
-			root:CreateTitle("Compare gear with")
-		end
+		if #sets > 0 then root:CreateTitle("Compare gear with") end
 		for _, set in ipairs(sets) do
 			root:CreateCheckbox(set.name, function() return isCompared(set) end, function()
 				local compared = isCompared(set)
@@ -1044,7 +1003,7 @@ local function buildTyping()
 				AskClaudeDB.sets[set.name] = not compared
 			end)
 		end
-		root:CreateDivider()
+		if #sets > 0 then root:CreateDivider() end
 		root:CreateTitle("When hovering")
 		root:CreateCheckbox("Show tooltips for chat links", function() return not AskClaudeDB.noTips end,
 			function() AskClaudeDB.noTips = not AskClaudeDB.noTips or nil end)
@@ -1288,6 +1247,7 @@ loader:SetScript("OnEvent", function(self, _, name)
 	if name ~= "AskClaude" then return end
 	self:UnregisterEvent("ADDON_LOADED")
 	AskClaudeDB = AskClaudeDB or {}
+	AskClaudeDB.model, AskClaudeDB.effort, AskClaudeDB.picked = nil, nil, nil -- chosen in the app since 0.11.0
 	AskClaudeDB.pos, AskClaudeDB.screen = nil, nil -- from older versions
 	-- Give Questie time to finish its own startup first.
 	C_Timer.After(15, buildQuestIndex)

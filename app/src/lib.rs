@@ -177,9 +177,7 @@ fn from_game(app: &AppHandle, text: &str) {
 
 /// Starts on a question from the game.
 fn begin(app: &AppHandle, id: String, body: &str) {
-    let (model, effort, rest) = protocol::split_options(body);
-    adopt(app, &body[..body.len() - rest.len()], model, effort);
-    let body = rest;
+    let body = protocol::without_options(body);
     let details = protocol::character(body);
     if !details.is_empty() {
         app.state::<Shared>().lock().unwrap().details = details.to_string();
@@ -187,20 +185,6 @@ fn begin(app: &AppHandle, id: String, body: &str) {
     let item = protocol::linked_item(body).map(|(name, note)| Item { name, note, quest: false })
         .or_else(|| protocol::linked_quest(body).map(|(name, note)| Item { name, note, quest: true }));
     start(app, id, Asked { shown: protocol::shown_question(body), item, body: body.to_string(), fresh: true }, false);
-}
-
-/// The newest choice wins. The game sends its choice with every question, so it only counts when it is a new pick.
-fn adopt(app: &AppHandle, line: &str, model: Option<String>, effort: Option<String>) {
-    if line.is_empty() || store::game_choice() == line {
-        return;
-    }
-    store::set("game", json!(line));
-    for (key, value) in [("model", model), ("effort", effort)] {
-        if let Some(value) = value {
-            store::set(key, json!(value));
-        }
-    }
-    let _ = app.emit("status", ());
 }
 
 fn start(app: &AppHandle, id: String, asked: Asked, again: bool) {

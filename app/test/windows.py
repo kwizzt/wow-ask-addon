@@ -153,9 +153,6 @@ print("ok    popup drawn %.1f s after copying (PowerShell included)" % (time.tim
 wait("Claude is asked", asked)
 assert asked()[0] == item.split("\n", 1)[1], repr(asked()[0][:200])
 assert front("World of Warcraft"), "the popup took the keyboard from the game"
-settings = os.path.join(work, "AskClaude", "settings.json")
-with open(settings) as f:
-    assert '"opus"' in f.read(), "the model picked in the game was not taken over"
 press(0x57)
 time.sleep(0.5)
 assert open(os.path.join(work, "game-keys.txt")).read().lower() == "w", "typing did not reach the game"
@@ -188,7 +185,7 @@ wait("the shortcut hides it", lambda: not shown(), 3)
 wait("back to the game again", lambda: front("World of Warcraft"), 3)
 print("ok    shortcut")
 
-# picked in the popup since: an old pick from the game doesn't undo that, a new one does
+settings = os.path.join(work, "AskClaude", "settings.json")
 with open(settings) as f:
     saved = json.load(f)
 saved["model"] = "haiku"
@@ -197,13 +194,13 @@ with open(settings, "w") as f:
 copy(block(2, "Options: model=opus effort=high\nQuestion: Where should I level?\n\nCharacter: level 54 Human Paladin"))
 click(300, 600)
 wait("a question copied later", lambda: len(asked()) == 4)
-copy(block(3, "Options: model=opus effort=high picked=1766770000\nQuestion: Is it far?\n\nCharacter: level 54 Human Paladin"))
+copy(block(3, "Question: Is it far?\n\nCharacter: level 54 Human Paladin"))
 click(300, 600)
 wait("one copied while Claude is busy", lambda: len(asked()) == 5)
 with open(os.path.join(work, "models.txt")) as f:
     used = f.read().split()
-assert used == ["opus", "opus", "opus", "haiku", "opus"], used
-print("ok    the newest pick of a model is used")
+assert used == ["sonnet", "sonnet", "sonnet", "haiku", "haiku"], used
+print("ok    the app's model is used, not an older addon's")
 wait("it hides by itself", lambda: not shown(), 30)
 print("ok    hides by itself")
 

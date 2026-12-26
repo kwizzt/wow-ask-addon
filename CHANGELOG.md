@@ -4,7 +4,7 @@
 
 - Pick the model and thinking effort at the top of the popup.
 - Ask again: after switching, get a new answer to the same question.
-- The newest model or effort you pick wins, whether in the popup, the settings or the game.
+- The game's menu no longer has its own model and effort. The popup and the settings share one choice.
 
 ## 0.10.0
 

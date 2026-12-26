@@ -25,15 +25,9 @@ pub fn parse(text: &str) -> Option<(String, String)> {
         .then(|| (id.to_string(), body.to_string()))
 }
 
-/// Takes the model and effort picked in the game off the top of a question.
-pub fn split_options(body: &str) -> (Option<String>, Option<String>, &str) {
-    let Some((line, rest)) = body.strip_prefix("Options: ").and_then(|b| b.split_once('\n')) else {
-        return (None, None, body);
-    };
-    let pick = |key: &str, allowed: &[&str]| {
-        line.split(' ').find_map(|p| p.strip_prefix(key)).filter(|v| allowed.contains(v)).map(str::to_string)
-    };
-    (pick("model=", &MODELS), pick("effort=", &EFFORTS), rest)
+/// Addons before 0.11.0 put their own choice of model on top of a question. It's made in the app now.
+pub fn without_options(body: &str) -> &str {
+    body.strip_prefix("Options: ").and_then(|b| b.split_once('\n')).map_or(body, |(_, rest)| rest)
 }
 
 /// The part of a question that describes the character.
@@ -146,10 +140,8 @@ mod tests {
 
     #[test]
     fn options() {
-        let (model, effort, rest) = split_options("Options: model=opus effort=high\nQuestion: x");
-        assert_eq!((model.as_deref(), effort.as_deref(), rest), (Some("opus"), Some("high"), "Question: x"));
-        assert_eq!(split_options("Options: model=evil\nQuestion: x"), (None, None, "Question: x"));
-        assert_eq!(split_options("Question: x\nOptions: model=opus\n").0, None);
+        assert_eq!(without_options("Options: model=opus effort=high\nQuestion: x"), "Question: x");
+        assert_eq!(without_options("Question: x\nOptions: y\n"), "Question: x\nOptions: y\n");
     }
 
     #[test]
