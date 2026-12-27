@@ -270,6 +270,8 @@ u.SetForegroundWindow(handle("Sagestone"))
 time.sleep(0.5)
 
 # every theme: the popup changes its clothes in place, and still works
+u.SetWindowPos(handle("Sagestone"), None, 0, 0, 0, 0, 0x15)  # to the left, or the popup covers some of the themes
+time.sleep(0.5)
 hit("Sagestone", "Show it")
 wait("the popup shows for trying themes", shown, 5)
 time.sleep(0.6)
@@ -277,7 +279,7 @@ place, plain = part(OVERLAY, "Close").BoundingRectangle, box()
 for number, theme in enumerate(("Gilded", "Parchment", "Arcane", "Forge", "Midnight"), 71):
     hit("Sagestone", theme + " theme")
     time.sleep(0.4)
-    assert saved()["theme"] == theme.lower(), saved()
+    assert saved()["theme"] == theme.lower(), "%s at %s, popup at %s: %s" % (theme, middle(part("Sagestone", theme + " theme")), box(), saved())
     now = part(OVERLAY, "Close").BoundingRectangle
     assert shown() and (now.left, now.top) == (place.left, place.top), "%s moved the popup: %s, %s" % (theme, now, place)
     x, y = middle(part(OVERLAY, "Close"))
