@@ -1,5 +1,9 @@
 # Changes
 
+## 0.17.1
+
+- Fixed: the crafting list showed an empty square instead of the icon of what you're making.
+
 ## 0.17.0
 
 - The program, its folders and the addon are now all named Sagestone. Your settings and your key move along. Restart WoW after this update. If you pinned the app to the taskbar, unpin it and pin it again.

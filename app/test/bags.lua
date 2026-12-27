@@ -378,7 +378,7 @@ if which == "prices" then
 	C_TradeSkillUI.GetRecipeSchematic = function(id)
 		if id ~= 902 then return simple(id) end
 		local function slot(item, n) return {reagents = {{itemID = item}}, quantityRequired = n, reagentType = 1} end
-		return {name = "Elixir", outputItemID = 20, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {slot(4, 2), slot(5, 3), slot(8925, 1)}}
+		return {name = "Elixir", icon = 0, outputItemID = 20, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {slot(4, 2), slot(5, 3), slot(8925, 1)}}
 	end
 	SagestoneCleanup:Hide()
 	local row = CreateFrame("Button", nil, UIParent)
@@ -392,6 +392,9 @@ if which == "prices" then
 	check("what crafting costs", has(words, "Missing materials: about 41g, plus what vendors sell. Buying all 20 finished: about 400g. Crafting is cheaper."), words)
 	check("and how old that is", has(words, "Prices from Auctionator, the oldest seen 3 days ago."), words)
 	check("what each material costs", has(words, "7 from your bank; about 39g to buy"), words)
+	local big
+	for _, f in ipairs(all) do if f.texture and f.w == 38 and f:IsVisible() then big = f.texture end end
+	check("the icon of what you're making", big == 1, big)
 	SagestoneFrame:Hide()
 	Sagestone_CleanUp()
 	l = list()

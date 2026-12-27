@@ -1265,11 +1265,14 @@ local function refreshCraft()
 	frame:SetSize(CRAFT_WIDTH, y + 8 + craftFoot:GetStringHeight() + 16)
 end
 
+-- The game can give 0 for a recipe's own icon, which draws nothing.
+local function usableIcon(icon) return icon ~= 0 and icon or nil end
+
 local function showCraft(found)
 	recipe = found
-	local icon, color = BOOK, GOLD
+	local icon, color = nil, GOLD
 	if recipe.output then icon, color = itemLook("item:" .. recipe.output) end
-	craftIcon:SetTexture(recipe.icon or icon)
+	craftIcon:SetTexture(icon ~= BOOK and usableIcon(icon) or usableIcon(recipe.icon) or BOOK)
 	craftEdge:SetVertexColor(color[1], color[2], color[3])
 	craftName:SetText(recipe.name)
 	paint(craftName, color)
