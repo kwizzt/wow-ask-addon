@@ -209,6 +209,7 @@ mod tests {
     fn same_version_everywhere() {
         let version = env!("CARGO_PKG_VERSION");
         assert!(String::from_utf8_lossy(ADDON[0].1).lines().any(|l| l == format!("## Version: {version}")));
-        assert!(include_str!("../../CHANGELOG.md").lines().any(|l| l == format!("## {version}")));
+        // A beta has the notes of the version it leads up to.
+        assert!(include_str!("../../CHANGELOG.md").lines().any(|l| l == format!("## {}", version.split('-').next().unwrap())));
     }
 }
