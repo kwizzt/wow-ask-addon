@@ -2139,8 +2139,8 @@ end
 local function askUnsure()
 	if InCombatLockdown() then complain("Sagestone can't be used in combat.") return end
 	local items, objectives = sorted.ask, readObjectives()
-	local question = "Which of these items from my bags can I sell, auction or destroy, and which should I keep? One line for each, with the reason."
-	local parts, unknownQuest = {"Question: " .. question}, false
+	local question = "What should I do with " .. (#items == 1 and "this item" or "these " .. math.min(#items, MAX_ASKED) .. " items") .. " from my bags?"
+	local parts, unknownQuest = {"Question: " .. question, "For each one: keep, sell to a vendor, auction or destroy, and why. If you aren't sure, say keep."}, false
 	for i = 1, math.min(#items, MAX_ASKED) do
 		local item = items[i]
 		parts[#parts + 1] = "\nItem in my bags (ID " .. item.id .. ", I have " .. item.count .. (item.bound and ", soulbound" or "") .. "):\n" .. tooltipText(item.link)

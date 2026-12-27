@@ -31,6 +31,28 @@ impl Kind {
     }
 }
 
+/// What to do with an item from the bags.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Fate {
+    Keep,
+    Sell,
+    Auction,
+    Destroy,
+}
+
+const FATES: [(&str, Fate); 4] = [("KEEP", Fate::Keep), ("SELL", Fate::Sell), ("AUCTION", Fate::Auction), ("DESTROY", Fate::Destroy)];
+
+impl Fate {
+    pub fn words(self) -> &'static str {
+        match self {
+            Fate::Keep => "Keep",
+            Fate::Sell => "Sell",
+            Fate::Auction => "Auction",
+            Fate::Destroy => "Destroy",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
     Done,
@@ -47,12 +69,14 @@ pub struct Step {
     pub place: String,
 }
 
-/// A line with a heading at its left: a set and its verdict, or one part of a quest answer. Or one quest of a chain.
+/// A line with a heading at its left: a set and its verdict, or one part of a quest answer.
+/// Or one quest of a chain, or one item from the bags.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Row {
     pub name: String,
     pub kind: Option<Kind>,
     pub step: Option<Step>,
+    pub fate: Option<Fate>,
     pub words: String,
 }
 
@@ -68,7 +92,7 @@ fn step(parts: &[&str]) -> Option<Row> {
     // Without a place, the last part is still what to do.
     let (place, words) = if parts.len() > 4 { (parts[3], parts[4..].join(" | ")) } else { ("", parts[3..].join(" | ")) };
     let place = if place.chars().any(char::is_alphanumeric) { place } else { "" };
-    Some(Row { name: name.to_string(), kind: None, step: Some(Step { number: 0, state, needs, place: place.into() }), words })
+    Some(Row { name: name.to_string(), kind: None, step: Some(Step { number: 0, state, needs, place: place.into() }), fate: None, words })
 }
 
 fn bare(part: &str) -> String {
@@ -82,8 +106,18 @@ fn row(line: &str, whole: bool) -> Option<Row> {
     if first.starts_with("STEP") && parts.len() > 2 {
         return if whole || parts.len() > 4 { step(&parts) } else { None };
     }
+    if first == "BAG" && parts.len() > 2 {
+        // "BAG | item | SELL | why", or with the middle two swapped.
+        let fate = |part: &str| FATES.iter().find(|(word, _)| *word == bare(part)).map(|(_, fate)| *fate);
+        let (name, fate) = match (fate(parts[2]), fate(parts[1])) {
+            (Some(fate), _) => (parts[1], fate),
+            (None, Some(fate)) => (parts[2], fate),
+            _ => return None,
+        };
+        return Some(Row { name: name.into(), kind: None, step: None, fate: Some(fate), words: parts[3..].join(" | ") });
+    }
     if first == "PART" && parts.len() > 2 {
-        return Some(Row { name: parts[1].into(), kind: None, step: None, words: parts[2..].join(" | ") });
+        return Some(Row { name: parts[1].into(), kind: None, step: None, fate: None, words: parts[2..].join(" | ") });
     }
     if first == "VERDICT" {
         parts.remove(0);
@@ -97,13 +131,13 @@ fn row(line: &str, whole: bool) -> Option<Row> {
         (None, Some(kind)) => (parts[1], kind),
         _ => return None,
     };
-    Some(Row { name: name.into(), kind: Some(kind), step: None, words: parts[2..].join(" | ") })
+    Some(Row { name: name.into(), kind: Some(kind), step: None, fate: None, words: parts[2..].join(" | ") })
 }
 
 /// A line like that which is still being written waits until it can be shown properly.
 fn unfinished(line: &str) -> bool {
-    let start = line.trim_start_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).trim_end();
-    line.contains('|') || start.starts_with("STEP") || (!start.is_empty() && ["VERDICT", "PART", "STEP"].into_iter().chain(KINDS.map(|k| k.0)).any(|word| word.starts_with(start)))
+    let start = line.trim_start_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).trim_end_matches(['*', ' ']);
+    line.contains('|') || start.starts_with("STEP") || (!start.is_empty() && ["VERDICT", "PART", "STEP", "BAG"].into_iter().chain(KINDS.map(|k| k.0)).any(|word| word.starts_with(start)))
 }
 
 pub fn read(text: &str, done: bool) -> (Vec<Row>, String) {
@@ -167,6 +201,21 @@ mod tests {
             assert!(!rest.contains('|') && !rest.contains("STE"), "{rest}");
             assert!(rows.iter().all(|r| ["Stormwind", "Westfall"].contains(&r.step.as_ref().unwrap().place.as_str())));
         }
+    }
+
+    #[test]
+    fn reads_what_to_do_with_the_bags() {
+        let whole = "BAG | Close Helm | KEEP | More Strength.\n**BAG** | sell | Odd Trinket | No use | to you.\nBAG | Rough Sack | **AUCTION** | Others buy them.\nBAG | Letter | DESTROY\n\nAsk me why.";
+        let (rows, rest) = read(whole, true);
+        let seen: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.fate.unwrap(), r.words.as_str())).collect();
+        assert_eq!(seen, [("Close Helm", Fate::Keep, "More Strength."), ("Odd Trinket", Fate::Sell, "No use | to you."),
+            ("Rough Sack", Fate::Auction, "Others buy them."), ("Letter", Fate::Destroy, "")]);
+        assert_eq!(rest, "Ask me why.");
+        for end in 0..whole.len() {
+            let (_, rest) = read(&whole[..end], false);
+            assert!(!rest.contains('|') && !rest.contains("BA"), "{rest}");
+        }
+        assert_eq!(read("BAG | Odd | MAYBE | Hm.", true).1, "BAG | Odd | MAYBE | Hm.");
     }
 
     #[test]

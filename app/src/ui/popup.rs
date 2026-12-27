@@ -1,7 +1,7 @@
 //! The popup over the game: what it shows, how it moves, and what you can do in it.
 //! It knows nothing about windows, so tests can drive it with a clock of their own.
 use super::anim::{Anim, IN, IN_OUT, LINEAR, OUT, SETTLE};
-use super::answer::{self, Kind, Row, State};
+use super::answer::{self, Fate, Kind, Row, State};
 use super::draw::{place, rect, rgb, Canvas, Color, Paint, Rect};
 use super::field::{word_at, Field, Wish};
 use super::text::{Fonts, Style, Text};
@@ -35,6 +35,17 @@ fn step_tags(step: &answer::Step, look: &Theme) -> impl Iterator<Item = (&'stati
     let now = (step.state == State::Now).then_some(("You're here", look.up));
     now.into_iter().chain(step.needs.map(|needs| (needs, look.bad)))
 }
+
+/// The colours of the borders the addon puts on the items in your bags.
+fn fate_color(fate: Fate, look: &Theme) -> Color {
+    match fate {
+        Fate::Keep => look.quest_ink,
+        Fate::Sell => look.soft,
+        Fate::Auction => look.item_ink,
+        Fate::Destroy => look.bad,
+    }
+}
+
 const NAME: &str = "Sagestone";
 const BESIDE: f64 = 18.0; // from a verdict's drawing to its words
 
@@ -469,6 +480,23 @@ impl Popup {
                 }
                 continue;
             }
+            if let Some(fate) = row.fate {
+                let (x, wide, top) = (90.0, width - 106.0, y + 8.0 + line);
+                all.push(Piece { x: 0.0, y, kind: What::Line, row: Some(n) });
+                let tag = fonts.text(fate.words(), tag_style(look), None);
+                all.push(Piece { x: 16.0, y: top + 1.0, kind: What::Tag(tag, fate_color(fate, look)), row: Some(n) });
+                let name = fonts.text(&row.name, look.strong, Some(wide));
+                y = top + name.height;
+                all.push(Piece { x, y: top, kind: text(name, look.name_ink), row: Some(n) });
+                if !row.words.is_empty() {
+                    let words = fonts.text(&row.words, look.small, Some(wide));
+                    let at = y;
+                    y += words.height;
+                    all.push(Piece { x, y: at, kind: text(words, look.soft), row: Some(n) });
+                }
+                y += 8.0;
+                continue;
+            }
             let side = if row.kind.is_some() { 100.0 } else { 84.0 };
             all.push(Piece { x: 0.0, y, kind: What::Line, row: Some(n) });
             let name = fonts.text(&row.name, look.strong, Some(side - 8.0));
@@ -696,6 +724,14 @@ impl Popup {
                     said.extend(step_tags(step, self.fonts.theme).map(|(words, _)| words.to_string()));
                     said.extend([&step.place, &row.words].into_iter().filter(|w| !w.is_empty()).cloned());
                     return said.swap_remove(before - 1);
+                }
+                if let Some(fate) = row.fate {
+                    // What to do stands in front of the item's name.
+                    return match before {
+                        1 => fate.words().to_string(),
+                        2 => row.name.clone(),
+                        _ => row.words.clone(),
+                    };
                 }
                 match (before, row.kind) {
                     (1, _) => row.name.clone(),
@@ -1712,6 +1748,32 @@ mod tests {
         t.answer(&CHAIN.replace("\n\n", "\n").replace("From Classic sources.", CHAIN).repeat(3));
         t.wait(3000.0);
         assert!(t.p.scroll.at(t.now) < t.p.most(t.now) && t.p.scroll.at(t.now) == t.p.placed[1].top.round() + 1.0);
+    }
+
+    #[test]
+    fn items_from_the_bags_get_labels() {
+        const BAGS: &str = "BAG | Close Helm | KEEP | More Strength than your Ret helm.\nBAG | Odd Trinket | SELL | Its healing doesn't help you.\nBAG | Rough Sack | AUCTION | Others buy them.\nBAG | Old Letter | DESTROY | Nothing needs it.";
+        for theme in &theme::THEMES {
+            let mut t = Test::new();
+            t.say(Say::Status(Box::new(crate::ui::Status { theme: theme.key, model: "sonnet".into(), effort: "medium".into(), ..Default::default() })));
+            t.show(true);
+            t.ask("What should I do with these 4 items from my bags?", None, true);
+            for end in 1..BAGS.len() {
+                t.say(Say::Partial(BAGS[..end].into()));
+                t.wait(FRAME);
+                assert!(!t.seen().contains("BAG") && !t.seen().contains('|'), "{}", t.seen());
+            }
+            t.answer(BAGS);
+            t.wait(1500.0);
+            assert_eq!(t.seen(), "What should I do with these 4 items from my bags?\nKeep\nClose Helm\nMore Strength than your Ret helm.\n\
+                Sell\nOdd Trinket\nIts healing doesn't help you.\nAuction\nRough Sack\nOthers buy them.\nDestroy\nOld Letter\nNothing needs it.");
+            // The labels end before the names start.
+            for piece in &t.p.placed[0].pieces {
+                if let What::Tag(text, _) = &piece.kind {
+                    assert!(piece.x + text.width + 14.0 < 88.0, "{theme:?}: a label is {} wide", text.width);
+                }
+            }
+        }
     }
 
     #[test]

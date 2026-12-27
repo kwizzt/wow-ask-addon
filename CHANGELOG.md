@@ -2,7 +2,7 @@
 
 ## 0.17.0
 
-- Clean up bags: a Sagestone button in your bag window sorts everything in your bags into keep, sell, auction and safe to destroy, with the reason, and marks the items in the same colors. It only shows the list and never sells or destroys anything. One more button asks Claude about the items it isn't sure of. Also `/sagestone clean`.
+- Clean up bags: a Sagestone button in your bag window sorts everything in your bags into keep, sell, auction and safe to destroy, with the reason, and marks the items in the same colors. It only shows the list and never sells or destroys anything. One more button asks Claude about the items it isn't sure of, and the popup labels each one keep, sell, auction or destroy. Also `/sagestone clean`.
 - Open each of your profession windows once, so it knows which materials your recipes use. Do the same on your alts, and it keeps what they need too.
 - Bagnon works as well as Baganator: bags and banks of all your characters, and the cleanup button in its window. Pick where bags and banks come from under Options, or by right-clicking the button. Without either, Sagestone reads this character's bags from the game.
 

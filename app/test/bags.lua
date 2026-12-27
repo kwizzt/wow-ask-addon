@@ -357,7 +357,7 @@ if window ~= ContainerFrameCombinedBags then
 end
 
 for _, f in ipairs(all) do if f.kind == "Button" and type(f.text) == "string" and f.text:find("^Ask Claude about") and f:IsVisible() then f.scripts.OnClick(f) end end
-for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("Which of these items") then copied = f.text end end
+for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("What should I do with these 3 items from my bags?", 1, true) then copied = f.text end end
 check("asks about every unclear item", has(copied, "Close Helm") and has(copied, "Odd Trinket") and has(copied, "Unknown Orb") and not has(copied, "ID 1,"), copied)
 check("and sends finished quests for the unknown one", has(copied, "every quest I have completed: 501"), copied)
 
