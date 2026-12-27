@@ -10,7 +10,7 @@ jobs:
     steps:
       - run: |
           git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
-          sudo apt-get install -y -q lua5.1 && luac5.1 -p addon/AskClaude/AskClaude.lua
+          sudo apt-get install -y -q lua5.1 && luac5.1 -p addon/AskClaude/AskClaude.lua && lua5.1 app/test/bags.lua
   windows:
     runs-on: windows-latest
     timeout-minutes: 45

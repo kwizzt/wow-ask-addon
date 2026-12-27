@@ -193,17 +193,28 @@ local function readQuestLog()
 	return log
 end
 
--- Returns a one-line verdict and the lines that explain it.
-local function questCheck(id, itemName, classID)
-	local log, lines = readQuestLog(), {}
+-- Your quest log with every objective, read once for as many items as you like.
+local function readObjectives()
+	local all = {log = readQuestLog()}
+	for quest, title in pairs(all.log) do
+		for _, o in ipairs(try(C_QuestLog.GetQuestObjectives, quest) or {}) do
+			if usable(o.text) then all[#all + 1] = {quest = quest, title = title, text = plain(o.text)} end
+		end
+	end
+	return all
+end
+
+-- Returns a one-line verdict, the lines that explain it, whether nothing is known, and in one word:
+-- keep | repeat | done (a quest-only item no quest needs) | unneeded | unknown
+local function questCheck(id, itemName, classID, objectives)
+	objectives = objectives or readObjectives()
+	local log, lines = objectives.log, {}
 	local has, total = {}, 0
 	-- The quest log itself comes first: it also covers quests the database lacks.
-	for quest, title in pairs(log) do
-		for _, o in ipairs(try(C_QuestLog.GetQuestObjectives, quest) or {}) do
-			if usable(o.text) and itemName ~= "" and plain(o.text):lower():find(itemName:lower(), 1, true) then
-				has.log = title
-				lines[#lines + 1] = string.format("- %s (quest %d): %s, in my quest log now", title, quest, plain(o.text))
-			end
+	for _, o in ipairs(objectives) do
+		if itemName ~= "" and o.text:lower():find(itemName:lower(), 1, true) then
+			has.log = o.title
+			lines[#lines + 1] = string.format("- %s (quest %d): %s, in my quest log now", o.title, o.quest, o.text)
 		end
 	end
 	if questDB and indexReady then
@@ -244,7 +255,9 @@ local function questCheck(id, itemName, classID)
 	else
 		verdict = "UNKNOWN. Questie's database has no quest for it."
 	end
-	return verdict, lines, total == 0 and not has.log
+	local word = (has.log or has.open) and "keep" or has["repeat"] and "repeat"
+		or total > 0 and (classID == 12 and "done" or "unneeded") or "unknown"
+	return verdict, lines, total == 0 and not has.log, word, has.log or has.open
 end
 
 local function completedIDs()
@@ -405,8 +418,10 @@ local function describeItem(link, parts)
 	end
 	compareGear(id, slots, parts, {})
 end
--- Bags and banks as Syndicator (Baganator's data addon) last saw them, for every
--- character it has recorded and only through its public functions.
+
+---------------------------------------------------------------------------
+-- Bags and banks of all your characters, as your bag addon last saw them
+---------------------------------------------------------------------------
 local function eachItem(containers, fn)
 	for _, bag in pairs(type(containers) == "table" and containers or {}) do
 		for _, slot in pairs(type(bag) == "table" and (bag.slots or bag) or {}) do
@@ -439,10 +454,22 @@ local function countItems(containers)
 	return #out > 0 and table.concat(out, ", ") or "nothing recorded"
 end
 
--- {name = "Anna (this character)" or "Bert (Mage alt)", bags = ..., bank = ...}, this one first.
-local function characters()
-	local api = Syndicator and Syndicator.API
-	if not api then return nil, "not available (Baganator or Syndicator isn't loaded)" end
+-- {name = "Anna (this character)" or "Bert (Mage alt)", bags = ..., bank = ...}, this one first,
+-- and what is missing, if anything.
+local characters
+local addBagChoices, loadBagnonNames, myName, bagnonAddon -- also used further down
+local LAST_BAG = NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5
+
+do
+-- What to call another character, after its class and where it is.
+local function altName(name, token, otherRealm, otherFaction)
+	local class = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token] or token
+	return name .. " (" .. class .. " alt" .. (otherRealm and ", another realm" or otherFaction and ", other faction" or "") .. ")"
+end
+
+-- Baganator keeps its data in Syndicator. Only its public functions are used.
+local function syndicatorCharacters()
+	local api = Syndicator.API
 	local current = try(api.GetCurrentCharacter)
 	local mine = current and try(api.GetByCharacterFullName, current)
 	if type(mine) ~= "table" then return nil, "not available yet" end
@@ -461,14 +488,141 @@ local function characters()
 		local info = type(record) == "table" and record.details
 		-- Characters you hid in Baganator stay out.
 		if type(info) == "table" and not (type(info.show) == "table" and info.show.inventory == false) then
-			local token = info.className or "?"
-			local class = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token] or token
-			local far = info.realmNormalized ~= here.realmNormalized and ", another realm"
-				or info.faction ~= here.faction and ", other faction" or ""
-			add(list, record, called(info) .. " (" .. class .. " alt" .. far .. ")")
+			add(list, record, altName(called(info), info.className or "?", info.realmNormalized ~= here.realmNormalized, info.faction ~= here.faction))
 		end
 	end
 	return list
+end
+
+function myName()
+	local name, surname = try(UnitFullName, "player")
+	if not usable(name) then return "Unnamed" end
+	return plain(name) .. (usable(surname) and " " .. plain(surname) or "")
+end
+
+-- Bagnon keeps its data in BrotherBags[realm][character][bag].items[slot], each one
+-- "item ID" or "item link numbers;count". On Forever a "realm" is a ruleset, such as PvE.
+function bagnonAddon() return Bagnon or Bagnonium end
+
+local function bagnonSlots(record)
+	local bags, bank = {}, {}
+	for index, bag in pairs(record) do
+		if type(index) == "number" and type(bag) == "table" and type(bag.items) == "table" then
+			local slots = {}
+			for slot, text in pairs(bag.items) do
+				local id = tonumber(tostring(text):match("^%d+"))
+				if id then slots[slot] = {itemID = id, itemCount = tonumber(tostring(text):match(";(%d+)$")) or 1} end
+			end
+			-- -2 is the keyring; every other bag that isn't on you is in the bank.
+			local list = (index == -2 or index >= 0 and index <= LAST_BAG) and bags or bank
+			list[#list + 1] = slots
+		end
+	end
+	return bags, bank
+end
+
+local function bagnonCharacters()
+	local owner = bagnonAddon() and bagnonAddon().player
+	local mine, name, list = type(owner) == "table" and owner.cache, myName(), {}
+	local others, realm = {}, nil
+	for place, characters in pairs(BrotherBags) do
+		-- "account" is a shared bank, and names ending in * are guilds.
+		for key, record in pairs(place ~= "account" and type(characters) == "table" and characters or {}) do
+			if type(record) == "table" and type(key) == "string" and not key:find("%*$") then
+				if record == mine or not mine and key == name then
+					mine, realm = record, place
+				elseif usable(record.class) then
+					others[#others + 1] = {name = key, realm = place, record = record}
+				end
+			end
+		end
+	end
+	if type(mine) ~= "table" then return nil, "not available yet" end
+	local bags, bank = bagnonSlots(mine)
+	list[1] = {name = name .. " (this character)", bags = bags, bank = bank}
+	table.sort(others, function(a, b) return a.name < b.name end)
+	for _, other in ipairs(others) do
+		bags, bank = bagnonSlots(other.record)
+		list[#list + 1] = {bags = bags, bank = bank,
+			name = altName(plain(other.name), other.record.class, other.realm ~= realm, other.record.faction ~= mine.faction)}
+	end
+	return list
+end
+
+-- Without a bag addon: what is on you right now.
+local function ownBags()
+	local bags = {}
+	for bag = 0, LAST_BAG do
+		bags[bag + 1] = {}
+		for slot = 1, try(C_Container and C_Container.GetContainerNumSlots, bag) or 0 do
+			local info = try(C_Container.GetContainerItemInfo, bag, slot)
+			if type(info) == "table" and info.itemID then
+				bags[bag + 1][slot] = {itemID = info.itemID, itemCount = info.stackCount, itemLink = info.hyperlink}
+			end
+		end
+	end
+	return {{name = myName() .. " (this character)", bags = bags, live = true}},
+		"My bank and other characters are unknown without Baganator or Bagnon."
+end
+
+local SOURCES = {
+	{key = "baganator", name = "Baganator", here = function() return Syndicator and Syndicator.API and true or false end, read = syndicatorCharacters},
+	{key = "bagnon", name = "Bagnon", here = function() return type(BrotherBags) == "table" and bagnonAddon() ~= nil end, read = bagnonCharacters},
+	{key = "game", name = "The game (this character only)", here = function() return true end, read = ownBags},
+}
+
+-- The one you chose, if it is loaded, or else the first that is.
+local function bagSource()
+	local first
+	for _, source in ipairs(SOURCES) do
+		if source.here() then
+			if source.key == AskClaudeDB.bags then return source end
+			first = first or source
+		end
+	end
+	return first
+end
+
+-- The choice, for a menu of ours.
+function addBagChoices(root)
+	root:CreateTitle("Bags and banks from")
+	local chosen = AskClaudeDB.bags
+	AskClaudeDB.bags = nil
+	local automatic = bagSource().name
+	AskClaudeDB.bags = chosen
+	root:CreateRadio("Automatic: " .. automatic, function() return AskClaudeDB.bags == nil end, function() AskClaudeDB.bags = nil end)
+	for _, source in ipairs(SOURCES) do
+		local here = source.here()
+		root:CreateRadio(source.name .. (here and "" or " (not loaded)"), function() return AskClaudeDB.bags == source.key end,
+			function() AskClaudeDB.bags = source.key end):SetEnabled(here)
+	end
+end
+
+-- Bagnon stores numbers only. Asking for the names early means the game has them when you need them.
+function loadBagnonNames()
+	if bagSource().key ~= "bagnon" then return end
+	local ids, seen = {}, {}
+	for _, who in ipairs(bagnonCharacters() or {}) do
+		for _, place in ipairs({who.bags, who.bank}) do
+			eachItem(place, function(id)
+				if not seen[id] and not usable(try(C_Item.GetItemNameByID, id)) then ids[#ids + 1] = id end
+				seen[id] = true
+			end)
+		end
+	end
+	local at = 0
+	local function step()
+		for _ = 1, 20 do
+			at = at + 1
+			if not ids[at] then return end
+			try(C_Item.RequestLoadItemDataByID, ids[at])
+		end
+		C_Timer.After(0.2, step)
+	end
+	step()
+end
+
+function characters() return bagSource().read() end
 end
 
 -- One short line: where the item you asked about is.
@@ -480,6 +634,9 @@ local function whereIs(id)
 		for _, place in ipairs({"bags", "bank"}) do
 			local count = 0
 			eachItem(who[place], function(item, n) if item == id then count = count + n end end)
+			if who.live and place == "bank" then -- the game itself knows how many are in your own bank
+				count = (try(C_Item.GetItemCount, id, true) or 0) - (try(C_Item.GetItemCount, id) or 0)
+			end
 			if count > 0 then out[#out + 1] = count .. " in " .. place .. " of " .. who.name end
 		end
 	end
@@ -718,7 +875,7 @@ local function storage()
 	local list, problem = characters()
 	for _, who in ipairs(list or {}) do
 		out[#out + 1] = "Bags of " .. who.name .. ": " .. countItems(who.bags)
-		out[#out + 1] = "Bank of " .. who.name .. ": " .. countItems(who.bank)
+		if who.bank then out[#out + 1] = "Bank of " .. who.name .. ": " .. countItems(who.bank) end
 	end
 	if problem then out[#out + 1] = "Bags and banks: " .. problem end
 	return table.concat(out, "\n")
@@ -1149,6 +1306,8 @@ local function buildTyping()
 			end)
 		end
 		if #sets > 0 then root:CreateDivider() end
+		addBagChoices(root)
+		root:CreateDivider()
 		root:CreateTitle("When hovering")
 		root:CreateCheckbox("Show tooltips for chat links", function() return not AskClaudeDB.noTips end,
 			function() AskClaudeDB.noTips = not AskClaudeDB.noTips or nil end)
@@ -1502,6 +1661,587 @@ function watchLinks()
 end
 
 ---------------------------------------------------------------------------
+-- Bag cleanup: what to keep, sell, auction or destroy. It only ever shows a list.
+---------------------------------------------------------------------------
+local startCleanup -- set below
+
+do
+local GROUPS = {
+	keep = {name = "Keep", color = {0.88, 0.73, 0.23}},
+	sell = {name = "Sell to a vendor", color = {0.62, 0.62, 0.62}, frees = true},
+	auction = {name = "Try the auction house", color = {0.29, 0.61, 0.88}, frees = true},
+	destroy = {name = "Safe to destroy", color = {0.90, 0.33, 0.31}, frees = true},
+	ask = {name = "Not sure", color = {0.56, 0.85, 0.79}},
+}
+local ORDER = {"keep", "sell", "auction", "destroy", "ask"}
+local MAX_ASKED = 25
+
+-- Hearthstone and tools you'd have to buy or make again.
+local TOOLS = {}
+for _, id in ipairs({
+	6948, 2901, 5956, 7005, 6219, 10498, 4471, 9149, 15846, 7148, -- hearthstone, pick, hammer, knife, spanners, flint, stone, shaker, cables
+	6218, 6339, 11130, 11145, 16207, 6256, 6365, 6366, 6367, 19022, 19970, -- enchanting rods and fishing poles
+}) do TOOLS[id] = true end
+
+-- Which items your recipes use, learned whenever you open a profession window:
+-- AskClaudeDB.recipes[character] = {name = ..., uses = {[item ID] = profession}, seen = {[profession] = true}}
+local function myRecipes()
+	local key = myName() .. "-" .. tostring(try(GetRealmName) or "")
+	AskClaudeDB.recipes = AskClaudeDB.recipes or {}
+	AskClaudeDB.recipes[key] = AskClaudeDB.recipes[key] or {name = myName(), uses = {}, seen = {}}
+	return AskClaudeDB.recipes[key]
+end
+
+local learning = 0
+local function learnRecipes()
+	learning = learning + 1
+	local mine, turn = myRecipes(), learning
+	C_Timer.After(0.5, function() -- the game sends this many times in a row
+		if turn ~= learning then return end
+		local ui = C_TradeSkillUI
+		if not ui or try(ui.IsTradeSkillLinked) or try(ui.IsTradeSkillGuild) or try(ui.IsTradeSkillGuildMember) or try(ui.IsNPCCrafting) then return end
+		local about = try(ui.GetBaseProfessionInfo)
+		local profession = type(about) == "table" and usable(about.professionName) and plain(about.professionName)
+		local ids = try(ui.GetAllRecipeIDs)
+		if type(ids) ~= "table" or #ids == 0 then ids = try(ui.GetFilteredRecipeIDs) end
+		if not profession or type(ids) ~= "table" or #ids == 0 then return end
+		local at = 1
+		local function step()
+			if turn ~= learning then return end
+			local stop = debugprofilestop() + 3
+			while ids[at] do
+				local info = try(ui.GetRecipeInfo, ids[at])
+				local found = type(info) == "table" and info.learned and readRecipe(ids[at])
+				for _, material in ipairs(found and found.materials or {}) do mine.uses[material.id] = profession end
+				at = at + 1
+				if debugprofilestop() > stop then break end
+			end
+			if ids[at] then C_Timer.After(0, step) else mine.seen[profession] = true end
+		end
+		step()
+	end)
+end
+
+-- Your professions: {name = crafts}, where crafts is false for the ones that only gather.
+local GATHERING = {[182] = true, [393] = true, [356] = true} -- herbalism, skinning, fishing
+local function myProfessions()
+	local out = {}
+	local indexes = {try(GetProfessions)}
+	for i = 1, 6 do
+		local result = indexes[i] and {pcall(GetProfessionInfo, indexes[i])}
+		if result and result[1] and usable(result[2]) then out[plain(result[2])] = not GATHERING[result[8] or 0] end
+	end
+	return out
+end
+
+local function levelOf(link) return tonumber((try(C_Item.GetDetailedItemLevelInfo, link))) end
+
+-- Gear that isn't in a set, by item level only. Anything close is left for Claude.
+local function judgeGear(item, now)
+	local level = levelOf(item.link)
+	if item.quality >= 4 then return "ask", "Epic, worth a second look" end
+	if (item.minLevel or 0) > now.level then return "ask", "You can use it at level " .. item.minLevel end
+	if item.loc == "INVTYPE_TRINKET" or item.loc == "INVTYPE_RELIC" or not level then return "ask", "Item level doesn't say enough" end
+	local slots, rivals = slotsFor(item.link), {}
+	for _, set in ipairs(now.sets) do
+		local any = false
+		for _, slot in ipairs(slots) do
+			local current = set.items[slot]
+			if current then
+				any = true
+				rivals[#rivals + 1] = {name = "your " .. set.name .. " set", level = levelOf((ownedLink(current)))}
+			end
+		end
+		if not any then return "ask", "Your " .. set.name .. " set has nothing there" end
+	end
+	if #now.sets == 0 then
+		for _, slot in ipairs(slots) do
+			local worn = try(GetInventoryItemLink, "player", slot)
+			if usable(worn) then rivals[#rivals + 1] = {name = "what you're wearing", level = levelOf(worn)} end
+		end
+		if #rivals == 0 then return "ask", "You wear nothing there" end
+	end
+	for _, rival in ipairs(rivals) do
+		if not rival.level then return "ask", "Can't compare it with " .. rival.name end
+		if level + 5 >= rival.level then return "ask", "Might beat " .. rival.name end
+	end
+	local why = #now.sets > 0 and "Weaker than your sets" or "Weaker than what you're wearing"
+	if item.quality >= 2 and not item.bound then return "auction", why end
+	if item.quality == 3 then return "ask", "Rare, but weaker than your sets" end
+	if not item.worth then return "ask", why .. ", but vendors don't buy it" end
+	return "sell", why
+end
+
+local function judgeMaterial(item, now)
+	local mine = now.recipes.uses[item.id]
+	if mine then return "keep", "Your " .. mine .. " uses it" end
+	for _, other in pairs(AskClaudeDB.recipes) do
+		if other ~= now.recipes and other.uses[item.id] then return "keep", plain(other.name) .. "'s " .. other.uses[item.id] .. " uses it" end
+	end
+	for name, crafts in pairs(now.professions) do
+		if crafts and not now.recipes.seen[name] then return "ask", "Open " .. name .. " once so I know what it uses" end
+	end
+	if item.bound then return "ask", "A material you can't trade" end
+	if VENDOR[item.id] and item.worth then return "sell", "None of your recipes use it" end
+	return "auction", "None of your recipes use it"
+end
+
+-- Where one item goes, and why in a few words.
+local function judge(item, now)
+	if TOOLS[item.id] then return "keep", "A tool you still need" end
+	if now.inSet[item.id] then return "keep", "In your " .. now.inSet[item.id] .. " set" end
+	if item.opens then return "keep", "Open it first, there's something inside" end
+	if item.starts and not isDone(item.starts) and (not questDB or questState(item.starts, now.objectives.log) == "open") then return "keep", "Starts a quest you haven't done" end
+	local _, _, _, word, quest = questCheck(item.id, item.name, item.class, now.objectives)
+	if word == "keep" then return "keep", "For " .. quest end
+	if item.class == 12 then
+		if word == "done" then return item.worth and "sell" or "destroy", "Every quest for it is finished or closed to you" end
+		if word == "repeat" then return "ask", "Only a repeatable turn-in uses it" end
+		return "ask", now.quests and "A quest item Questie doesn't know" or "Can't check its quest right now"
+	end
+	if item.class == 13 then return "keep", "A key" end
+	if item.quality == 0 then
+		if item.worth then return "sell", "Gray, no other use" end
+		return "ask", "Gray, but vendors don't buy it"
+	end
+	if slotsFor(item.link) then return judgeGear(item, now) end
+	if item.class == 0 then
+		local outgrown = (item.minLevel or 0) > 1 and item.minLevel + 20 <= now.level
+		if not outgrown then return "keep", "You can use it" end
+		if item.worth then return "sell", "For level " .. item.minLevel .. ", you've outgrown it" end
+		return "ask", "For level " .. item.minLevel .. ", but vendors don't buy it"
+	end
+	if item.class == 7 then return judgeMaterial(item, now) end
+	if item.class == 9 then
+		local known = tooltipText(item.link):find(ITEM_SPELL_KNOWN or "Already known", 1, true)
+		if not known and now.professions[item.subType or ""] ~= nil then return "keep", "You could still learn it" end
+		if item.bound then return known and item.worth and "sell" or "ask", known and "You already know it" or "Not for your professions" end
+		return "auction", known and "You already know it" or "Not for your professions"
+	end
+	if item.class == 5 and now.recipes.uses[item.id] then return judgeMaterial(item, now) end
+	return "ask", item.class == 1 and "A spare bag" or "I can't tell what it's for"
+end
+
+-- Reads your bags and sorts everything: {keep = {item...}, ...}, slots taken by group, and the group for each slot.
+local function sortBags()
+	local now = {
+		level = try(UnitLevel, "player") or 1, sets = comparedSets(), inSet = {}, objectives = readObjectives(),
+		professions = myProfessions(), recipes = myRecipes(), quests = questDB ~= nil and indexReady,
+	}
+	for _, set in ipairs(equipmentSets()) do
+		for _, id in pairs(set.items) do now.inSet[id] = now.inSet[id] or set.name end
+	end
+	local result, free, where = {}, 0, {}
+	for _, key in ipairs(ORDER) do result[key] = {} end
+	local seen = {}
+	for bag = 0, LAST_BAG do
+		for slot = 1, try(C_Container.GetContainerNumSlots, bag) or 0 do
+			local info = try(C_Container.GetContainerItemInfo, bag, slot)
+			local link = type(info) == "table" and info.hyperlink
+			if usable(link) and info.itemID then
+				local item = seen[link]
+				if not item then
+					local facts = {pcall(C_Item.GetItemInfo, link)}
+					local _, _, _, loc, _, class = try(C_Item.GetItemInfoInstant, link)
+					local quest = try(C_Container.GetContainerItemQuestInfo, bag, slot)
+					item = {
+						id = info.itemID, link = link, bag = bag, slot = slot, count = 0, stacks = 0, icon = info.iconFileID,
+						name = usable(info.itemName) and plain(info.itemName) or plain(link):match("%[(.-)%]") or "?",
+						quality = info.quality or 1, bound = info.isBound, opens = info.hasLoot,
+						worth = not info.hasNoValue and facts[12] ~= 0, minLevel = facts[6], subType = facts[8], loc = loc, class = class,
+						starts = type(quest) == "table" and quest.questID or nil,
+					}
+					item.group, item.why = judge(item, now)
+					seen[link] = item
+					table.insert(result[item.group], item)
+				end
+				item.count, item.stacks = item.count + (info.stackCount or 1), item.stacks + 1
+				if GROUPS[item.group].frees then free = free + 1 end
+				where[bag * 1000 + slot] = item
+			end
+		end
+	end
+	for _, key in ipairs(ORDER) do
+		table.sort(result[key], function(a, b) return a.name < b.name or a.name == b.name and a.link < b.link end)
+	end
+	return result, free, where, now.quests
+end
+
+---------------------------------------------------------------------------
+-- The button in the bag window, and the coloured borders on the items
+---------------------------------------------------------------------------
+local bagWindows = {} -- window -> how far to its left the list goes
+local panel, area, content, summary, askButton
+local heads, rows, marks = {}, {}, {}
+local open = {sell = true, auction = true, destroy = true, ask = true}
+local sorted, places, pointed = nil, {}, nil
+
+local function overButton(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText("Clean up bags", 1, 1, 1)
+	GameTooltip:AddLine("Shows what to keep, sell, auction or destroy. It never does any of it for you.", nil, nil, nil, true)
+	GameTooltip:AddLine("Right-click: choose your bag addon", 0.56, 0.85, 0.79)
+	GameTooltip:Show()
+end
+
+local function newBagButton(parent, size)
+	local button = CreateFrame("Button", nil, parent)
+	button:SetSize(size, size)
+	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	button:SetNormalTexture("Interface\\AddOns\\AskClaude\\icon")
+	button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+	button:SetScript("OnEnter", overButton)
+	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	button:SetScript("OnClick", function(self, which)
+		if which ~= "RightButton" then AskClaude_CleanUp() return end
+		if MenuUtil then MenuUtil.CreateContextMenu(self, function(_, root) addBagChoices(root) end) end
+	end)
+	return button
+end
+
+-- Every visible child that passes the test, a few levels deep.
+local function childrenOf(parent, test, depth, out)
+	out = out or {}
+	if depth == 0 then return out end
+	for _, child in ipairs({parent:GetChildren()}) do
+		if not try(child.IsForbidden, child) and child:IsVisible() then
+			if test(child) then out[#out + 1] = child else childrenOf(child, test, depth - 1, out) end
+		end
+	end
+	return out
+end
+
+-- Baganator: left of the row of buttons that ends with Sort, wherever its theme puts that.
+local function placeInBaganator(window, button)
+	local at = window.SortButton
+	if not (at and at:IsVisible()) then at = window.CloseButton end
+	if not (at and at:GetLeft()) then return end
+	local others = childrenOf(window, function(child) return child ~= button and child:IsObjectType("Button") end, 2)
+	for _ = 1, 8 do
+		local before
+		for _, other in ipairs(others) do
+			local right, y = other:GetRight(), select(2, other:GetCenter())
+			if other ~= at and right and y and math.abs(right - at:GetLeft()) < 8 and y < at:GetTop() and y > at:GetBottom() and other:GetWidth() < 60 then
+				before = other
+			end
+		end
+		if not before then break end
+		at = before
+	end
+	button:ClearAllPoints()
+	button:SetPoint("RIGHT", at, "LEFT", -3, 0)
+	button:SetFrameLevel(at:GetFrameLevel())
+end
+
+local function addToBaganator()
+	local skins = Baganator and Baganator.API and Baganator.API.Skins
+	if not skins then return end
+	local buttons = {}
+	local function placeAll()
+		C_Timer.After(0, function()
+			for window, button in pairs(buttons) do
+				if window:IsVisible() then try(placeInBaganator, window, button) end
+			end
+		end)
+	end
+	local function found(details)
+		local window = type(details) == "table" and details.regionType == "ButtonFrame" and details.region
+		if type(window) ~= "table" or buttons[window] then return end
+		for _, tag in ipairs(details.tags or {}) do
+			if tag == "backpack" then
+				buttons[window], bagWindows[window] = newBagButton(window, 20), 6
+				window:HookScript("OnShow", placeAll)
+				placeAll()
+			end
+		end
+	end
+	for _, details in ipairs(try(skins.GetAllFrames) or {}) do found(details) end
+	try(skins.RegisterListener, found)
+	local events = Baganator.CallbackRegistry
+	if events and events.RegisterCallback then pcall(events.RegisterCallback, events, "ViewComplete", placeAll, "AskClaude") end
+end
+
+-- Bagnon builds its row from a list of functions, each returning a button or nothing.
+local function addToBagnon()
+	local addon = bagnonAddon()
+	local list = addon and addon.Inventory and addon.Inventory.MenuButtons
+	if type(list) ~= "table" then return end
+	local button
+	table.insert(list, function(window)
+		button = button or newBagButton(window, 20)
+		bagWindows[window] = 46 -- its tabs are on this side
+		return button
+	end)
+end
+
+-- The game's own bags: in the title bar, above their sort button, which also hides it with them.
+local function addToGame()
+	if not BagItemAutoSortButton then return end
+	local button = newBagButton(BagItemAutoSortButton, 17)
+	button:SetPoint("BOTTOMRIGHT", BagItemAutoSortButton, "TOPRIGHT", -18, 13)
+	button:SetFrameLevel(520) -- above the title bar
+	for _, name in ipairs({"ContainerFrameCombinedBags", "ContainerFrame1", "ContainerFrame2", "ContainerFrame3", "ContainerFrame4", "ContainerFrame5", "ContainerFrame6"}) do
+		if _G[name] then bagWindows[_G[name]] = 6 end
+	end
+end
+
+local function newMark()
+	local mark = CreateFrame("Frame", nil, UIParent)
+	mark.sides = {}
+	for i, side in ipairs({{"TOPLEFT", "TOPRIGHT"}, {"BOTTOMLEFT", "BOTTOMRIGHT"}, {"TOPLEFT", "BOTTOMLEFT"}, {"TOPRIGHT", "BOTTOMRIGHT"}}) do
+		local line = mark:CreateTexture(nil, "OVERLAY")
+		line:SetPoint(side[1])
+		line:SetPoint(side[2])
+		if i <= 2 then line:SetHeight(3) else line:SetWidth(3) end
+		mark.sides[i] = line
+	end
+	return mark
+end
+
+local function markItems()
+	local used = 0
+	for window in pairs(panel and panel:IsVisible() and bagWindows or {}) do
+		if window:IsVisible() then
+			for _, button in ipairs(childrenOf(window, function(child) return child:IsObjectType("ItemButton") end, 9)) do
+				local bag = try(button.GetBagID, button) or button.bag
+				local item = type(bag) == "number" and places[bag * 1000 + (button:GetID() or 0)]
+				-- Bag addons can show another character in the same window.
+				local shown = type(button.BGR) == "table" and button.BGR.itemID or type(button.info) == "table" and button.info.itemID
+				if item and not (shown and shown ~= item.id) and not try(button.IsCached, button) then
+					used = used + 1
+					marks[used] = marks[used] or newMark()
+					local mark, color = marks[used], GROUPS[item.group].color
+					mark:SetParent(button)
+					mark:SetAllPoints(button)
+					mark:SetFrameLevel(button:GetFrameLevel() + 5)
+					for _, line in ipairs(mark.sides) do line:SetColorTexture(color[1], color[2], color[3]) end
+					mark:SetAlpha((not pointed or pointed == item) and 1 or 0.15)
+					mark:Show()
+				end
+			end
+		end
+	end
+	for i = used + 1, #marks do marks[i]:Hide() end
+end
+
+---------------------------------------------------------------------------
+-- The list
+---------------------------------------------------------------------------
+local WIDTH, TALLEST, INNER = 330, 470, 278
+
+local drawList -- set below
+
+local function newHead()
+	local head = CreateFrame("Button", nil, content)
+	head:SetSize(INNER, 24)
+	head:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+	head.bar = head:CreateTexture(nil, "ARTWORK")
+	head.bar:SetPoint("LEFT")
+	head.bar:SetSize(3, 18)
+	head.text = newText(head, "GameFontNormal")
+	head.text:SetPoint("LEFT", 10, 0)
+	head.sign = newText(head, "GameFontHighlightSmall", SOFT)
+	head.sign:SetPoint("RIGHT", -4, 0)
+	head:SetScript("OnClick", function(self)
+		open[self.key] = not open[self.key]
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		drawList()
+	end)
+	return head
+end
+
+local function newRow()
+	local row = CreateFrame("Button", nil, content)
+	row:SetSize(INNER, 32)
+	row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+	row.icon = row:CreateTexture(nil, "ARTWORK")
+	row.icon:SetPoint("LEFT", 10, 0)
+	row.icon:SetSize(24, 24)
+	row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	row.name = newText(row, "GameFontHighlight", WHITE, INNER - 46)
+	row.name:SetPoint("LEFT", row.icon, "RIGHT", 7, 7)
+	row.name:SetMaxLines(1)
+	row.why = newText(row, "GameFontHighlightSmall", SOFT, INNER - 46)
+	row.why:SetPoint("LEFT", row.icon, "RIGHT", 7, -7)
+	row.why:SetMaxLines(1)
+	row:SetScript("OnEnter", function(self)
+		pointed = self.item
+		markItems()
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		if pcall(GameTooltip.SetBagItem, GameTooltip, self.item.bag, self.item.slot) then
+			GameTooltip:AddLine(self.item.why, 0.56, 0.85, 0.79, true) -- in full, if the row cut it off
+			GameTooltip:Show()
+		end
+	end)
+	row:SetScript("OnLeave", function()
+		pointed = nil
+		markItems()
+		GameTooltip:Hide()
+	end)
+	row:SetScript("OnClick", function(self)
+		if HandleModifiedItemClick then HandleModifiedItemClick(self.item.link) end
+	end)
+	return row
+end
+
+function drawList()
+	local free, ready
+	pointed = nil
+	sorted, free, places, ready = sortBags()
+	summary:SetText((free == 0 and "Nothing to clear out." or free == 1 and "1 slot to free." or free .. " slots to free.")
+		.. (ready and "" or questDB and " Still reading quests, so quest items aren't checked yet." or " Without Questie, quest items can't be checked."))
+	local y, h, n = 0, 0, 0
+	for _, key in ipairs(ORDER) do
+		local items = sorted[key]
+		if #items > 0 then
+			h = h + 1
+			heads[h] = heads[h] or newHead()
+			local head, color = heads[h], GROUPS[key].color
+			head.key = key
+			head.text:SetText(GROUPS[key].name .. " (" .. #items .. ")")
+			head.bar:SetColorTexture(color[1], color[2], color[3])
+			paint(head.text, color)
+			head.sign:SetText(open[key] and "Hide" or "Show")
+			head:SetPoint("TOPLEFT", 0, -y)
+			head:Show()
+			y = y + 24
+			for _, item in ipairs(open[key] and items or {}) do
+				n = n + 1
+				rows[n] = rows[n] or newRow()
+				local row, _, look = rows[n], itemLook(item.link)
+				row.item = item
+				row.icon:SetTexture(item.icon)
+				row.name:SetText(item.name .. (item.count > 1 and " x" .. item.count or "") .. (item.stacks > 1 and " (" .. item.stacks .. " slots)" or ""))
+				paint(row.name, look)
+				row.why:SetText(item.why)
+				row:SetPoint("TOPLEFT", 0, -y)
+				row:Show()
+				y = y + 32
+			end
+			y = y + 6
+		end
+	end
+	for i = h + 1, #heads do heads[i]:Hide() end
+	for i = n + 1, #rows do rows[i]:Hide() end
+	content:SetHeight(math.max(1, y))
+
+	local unsure = #sorted.ask
+	askButton:SetShown(unsure > 0)
+	askButton:SetText(unsure == 1 and "Ask Claude about it" or "Ask Claude about " .. (unsure > MAX_ASKED and "the first " .. MAX_ASKED or "these " .. unsure))
+	local top, bottom = 42 + summary:GetStringHeight() + 10, unsure > 0 and 50 or 16
+	area:SetPoint("TOPLEFT", 16, -top)
+	area:SetPoint("BOTTOMRIGHT", -36, bottom)
+	panel:SetHeight(math.min(TALLEST, top + math.max(40, y) + bottom))
+	markItems()
+end
+
+-- One question for everything the addon couldn't decide.
+local function askUnsure()
+	if InCombatLockdown() then complain("Sagestone can't be used in combat.") return end
+	local items, objectives = sorted.ask, readObjectives()
+	local question = "Which of these items from my bags can I sell, auction or destroy, and which should I keep? One line for each, with the reason."
+	local parts, unknownQuest = {"Question: " .. question}, false
+	for i = 1, math.min(#items, MAX_ASKED) do
+		local item = items[i]
+		parts[#parts + 1] = "\nItem in my bags (ID " .. item.id .. ", I have " .. item.count .. (item.bound and ", soulbound" or "") .. "):\n" .. tooltipText(item.link)
+		parts[#parts + 1] = "The addon wasn't sure: " .. item.why
+		local _, lines, unknown = questCheck(item.id, item.name, item.class, objectives)
+		if #lines > 0 then parts[#parts + 1] = table.concat(lines, "\n") end
+		unknownQuest = unknownQuest or unknown and item.class == 12
+	end
+	if #items > MAX_ASKED then parts[#parts + 1] = "\n(" .. #items - MAX_ASKED .. " more items not listed.)" end
+	local ids = unknownQuest and completedIDs()
+	if ids then parts[#parts + 1] = "\nIf you find which quest an item belongs to, these are the IDs of every quest I have completed: " .. ids end
+	parts[#parts + 1] = character()
+	if not frame then build() end
+	payload = wrap(newID(), table.concat(parts, "\n"))
+	hovered, fromChat = nil, false
+	showCopy(question, nil, false)
+end
+
+local function buildPanel()
+	panel = CreateFrame("Frame", "AskClaudeCleanup", UIParent)
+	panel:Hide()
+	panel:SetSize(WIDTH, TALLEST)
+	panel:SetFrameStrata("HIGH")
+	panel:SetToplevel(true)
+	panel:SetClampedToScreen(true)
+	panel:EnableMouse(true)
+	CreateFrame("Frame", nil, panel, "DialogBorderDarkTemplate"):SetAllPoints()
+	tinsert(UISpecialFrames, "AskClaudeCleanup")
+	local title = newText(panel, "GameFontNormalMed2", GOLD)
+	title:SetPoint("TOPLEFT", 18, -16)
+	title:SetText("Clean up bags")
+	local close = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
+	close:SetPoint("TOPRIGHT", -8, -8)
+	close:SetScript("OnClick", function() panel:Hide() end)
+	summary = newText(panel, "GameFontHighlight", SOFT, WIDTH - 36)
+	summary:SetPoint("TOPLEFT", 18, -40)
+	area = CreateFrame("ScrollFrame", nil, panel, "ScrollFrameTemplate")
+	content = CreateFrame("Frame", nil, area)
+	content:SetSize(INNER, 1)
+	area:SetScrollChild(content)
+	askButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	askButton:SetSize(WIDTH - 32, 26)
+	askButton:SetPoint("BOTTOMLEFT", 16, 16)
+	askButton:SetScript("OnClick", askUnsure)
+
+	-- Follows your bags while it's open, and closes with them.
+	panel:RegisterEvent("BAG_UPDATE_DELAYED")
+	panel:SetScript("OnEvent", function() if panel:IsVisible() then drawList() end end)
+	local wait = 0
+	panel:SetScript("OnUpdate", function(_, passed)
+		wait = wait + passed
+		if wait < 0.4 then return end
+		wait = 0
+		if panel.window and not panel.window:IsVisible() then panel:Hide() return end
+		if panel.waiting and indexReady then panel.waiting = false drawList() end
+		markItems()
+	end)
+	panel:SetScript("OnShow", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_OPEN) end)
+	panel:SetScript("OnHide", function()
+		pointed = nil
+		markItems()
+		PlaySound(SOUNDKIT.IG_QUEST_LOG_CLOSE)
+	end)
+end
+
+function AskClaude_CleanUp()
+	if panel and panel:IsShown() then panel:Hide() return end
+	if InCombatLockdown() then complain("Sagestone can't be used in combat.") return end
+	if not panel then buildPanel() end
+	panel.window = nil
+	for window in pairs(bagWindows) do
+		-- With separate bags open, go next to the one furthest to the left.
+		if window:IsVisible() and window:GetLeft() and (not panel.window or window:GetLeft() < panel.window:GetLeft()) then panel.window = window end
+	end
+	panel:ClearAllPoints()
+	local window = panel.window
+	if not window then
+		panel:SetPoint("CENTER")
+	elseif window:GetLeft() * window:GetEffectiveScale() > (WIDTH + bagWindows[window]) * panel:GetEffectiveScale() then
+		panel:SetPoint("TOPRIGHT", window, "TOPLEFT", -bagWindows[window], 0)
+	else
+		panel:SetPoint("TOPLEFT", window, "TOPRIGHT", 6, 0)
+	end
+	panel.waiting = not indexReady
+	panel:Show()
+	drawList()
+	-- Items of your sets that the game hadn't loaded yet have a level by now.
+	C_Timer.After(1.5, function() if panel:IsVisible() and not pointed then drawList() end end)
+end
+
+function startCleanup()
+	try(addToBaganator)
+	try(addToBagnon)
+	try(addToGame)
+	local watcher = CreateFrame("Frame")
+	watcher:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
+	watcher:SetScript("OnEvent", learnRecipes)
+end
+end
+
+---------------------------------------------------------------------------
 -- Startup
 ---------------------------------------------------------------------------
 local loader = CreateFrame("Frame")
@@ -1514,6 +2254,8 @@ loader:SetScript("OnEvent", function(self, _, name)
 	AskClaudeDB.pos, AskClaudeDB.screen = nil, nil -- from older versions
 	-- Give Questie time to finish its own startup first.
 	C_Timer.After(15, buildQuestIndex)
+	C_Timer.After(20, loadBagnonNames)
+	startCleanup()
 	-- Shift+click. Either name may be the one the game uses.
 	if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
 	if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
@@ -1530,5 +2272,8 @@ SLASH_ASKCLAUDE1 = "/sagestone"
 SLASH_ASKCLAUDE2 = "/claude"
 SLASH_ASKCLAUDE3 = "/askclaude"
 SlashCmdList.ASKCLAUDE = function(msg)
-	if trim(msg or ""):lower() == "hover" then AskClaude_AskHovered() else AskClaude_Open() end
+	msg = trim(msg or ""):lower()
+	if msg == "hover" then AskClaude_AskHovered()
+	elseif msg == "clean" or msg == "cleanup" then AskClaude_CleanUp()
+	else AskClaude_Open() end
 end

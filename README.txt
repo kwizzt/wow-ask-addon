@@ -32,6 +32,10 @@ USING IT
               many you're making to see what to use and what to buy.
               At the auction house, Shift+click a material to search for it.
               No copying needed.
+   Clean up:  the Sagestone button in your bag window, or /sagestone clean. Shows
+              what to keep, sell, auction or destroy. It never does any of it for
+              you. Open each profession window once first, so it knows which
+              materials you use.
    Chat link: hover over an item or quest someone posted, press the key.
    Question:  same key while not over any of those, or type /sagestone. Write it,
               Shift+click or Ctrl+click items to link them, Enter, Ctrl+C.
@@ -39,8 +43,8 @@ USING IT
               there use your character's details from your last question in
               the game. Change the keys in the settings.
    Bank:      tick "Send bags and banks" to include what you and your alts have
-              stored. Needs Baganator/Syndicator, and each alt logged in once
-              with it. Questions you type get the full lists. Asking about an
+              stored. Needs Baganator or Bagnon, and each alt logged in once
+              with it. Pick which under Options, next to Send. Questions you type get the full lists. Asking about an
               item only sends where you have that item. Off until you tick it.
    Macro:     /sagestone hover    (use it from a key while hovering)
 

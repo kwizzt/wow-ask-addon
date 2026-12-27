@@ -2,8 +2,8 @@
 ## Title: Sagestone
 ## IconTexture: Interface\AddOns\AskClaude\icon
 ## Notes: Ask Claude about items, quests and your character. Uses copy and paste.
-## Version: 0.16.0
-## OptionalDeps: Syndicator, QuestieDB, Questie
+## Version: 0.17.0
+## OptionalDeps: Syndicator, Baganator, BagBrother, Bagnon, Bagnonium, QuestieDB, Questie
 ## SavedVariables: AskClaudeDB
 
 AskClaude.lua
