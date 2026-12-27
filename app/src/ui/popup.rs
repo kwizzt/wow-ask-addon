@@ -163,7 +163,7 @@ impl Popup {
             long: false, slide: Anim::still(24.0), fade: Anim::still(0.0), height: Anim::still(112.0), scroll: Anim::still(0.0), stick: true,
             turns: Vec::new(), placed: Vec::new(), count: 0, writing: false, first: None, title: NAME.into(), notice: None, newer: false,
             empty: true, model: "sonnet".into(), effort: "medium".into(), answered_with: None, menu: Anim::still(0.0), faded_at: None,
-            counting: None, dimmed: Anim::still(1.0), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(), hint: None,
+            counting: None, dimmed: Anim::still(0.5), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(), hint: None,
             press: Press::Nothing, chosen: None, caret: Rect::default(), menu_nodes: Vec::new(), ground: Default::default(),
         };
         popup.lay_out(0.0);
@@ -297,8 +297,20 @@ impl Popup {
         self.busy = on;
         self.title = if on { "Thinking" } else { NAME }.into();
         self.notice = None;
-        let time = self.time(120.0);
-        self.dimmed.go(if on { 0.5 } else { 1.0 }, now, time, OUT);
+        self.dim_send(now);
+    }
+
+    fn can_send(&self) -> bool {
+        !self.busy && !self.field.words().trim().is_empty()
+    }
+
+    /// Send is dimmed while there is nothing to send, or while Claude answers.
+    fn dim_send(&mut self, now: f64) {
+        let to = if self.can_send() { 1.0 } else { 0.5 };
+        if self.dimmed.target() != to {
+            let time = self.time(120.0);
+            self.dimmed.go(to, now, time, OUT);
+        }
     }
 
     // ---- the chat ----
@@ -638,6 +650,7 @@ impl Popup {
     /// Everything that can be pointed at or read, where it is now.
     fn lay_out(&mut self, now: f64) {
         self.keep_place(now);
+        self.dim_send(now);
         let mut nodes = Vec::new();
         let middle = Y + HEAD / 2.0;
         // From the right.
@@ -678,7 +691,7 @@ impl Popup {
         }
         let field = self.field_box(now);
         nodes.push(Node { value: Some(self.field.words()), ..Node::new(Id::Text, Role::Field, field, "Your question") });
-        nodes.push(Node::new(Id::Send, Role::Button, rect(field.right() + 8.0, field.y, 62.0, 38.0), "Send").off(self.busy));
+        nodes.push(Node::new(Id::Send, Role::Button, rect(field.right() + 8.0, field.y, 62.0, 38.0), "Send").off(!self.can_send()));
         self.menu_nodes = self.lay_out_menu();
         if self.menu_open() {
             nodes.extend(self.menu_nodes.iter().cloned());
@@ -986,9 +999,8 @@ impl Popup {
     }
 
     fn submit(&mut self) {
-        let words = self.field.words().trim().to_string();
-        if !words.is_empty() && !self.busy {
-            self.out.push(Do::Typed(words));
+        if self.can_send() {
+            self.out.push(Do::Typed(self.field.words().trim().to_string()));
         }
     }
 
@@ -1591,6 +1603,16 @@ mod tests {
         t.key(Key::Back, NONE);
         t.click(Id::Send);
         assert_eq!(t.out(), []); // nothing to send
+        let send = |t: &Test| (t.p.node(Id::Send).unwrap().1, t.p.dimmed.target());
+        assert_eq!(send(&t), (false, 0.5));
+        t.send(Input::Typed("  ".into()));
+        assert_eq!(send(&t), (false, 0.5)); // spaces are nothing
+        t.send(Input::Typed("why?".into()));
+        assert_eq!(send(&t), (true, 1.0));
+        t.click(Id::Send);
+        assert_eq!(t.out(), [Do::Typed("why?".into())]);
+        t.say(Say::Sent);
+        assert_eq!(send(&t), (false, 0.5));
     }
 
     #[test]
@@ -1678,11 +1700,11 @@ mod tests {
         t.show(true);
         assert_eq!(t.p.focus(), Some(Id::Text));
         let mut order = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..4 {
             t.key(Key::Tab, NONE);
             order.push(t.p.focus().unwrap());
         }
-        assert_eq!(order, [Id::Send, Id::Pick, Id::New, Id::Close, Id::Text]);
+        assert_eq!(order, [Id::Pick, Id::New, Id::Close, Id::Text]); // Send joins them once there is something to send
         t.key(Key::Tab, SHIFT);
         t.key(Key::Tab, SHIFT);
         t.key(Key::Tab, SHIFT);

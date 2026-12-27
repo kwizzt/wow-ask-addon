@@ -55,6 +55,8 @@ pub enum Do {
     Choose(&'static str, serde_json::Value),
     Claude(&'static str), // what to do about Claude Code: "install", "sign in" or "test"
     ChooseWow,
+    OpenPlace,
+    Relocate,
     TryPopup,
     CheckUpdate,
     InstallUpdate,
@@ -76,6 +78,7 @@ pub struct Status {
     pub update: Option<update::Update>,
     pub shortcut_taken: bool,
     pub updating: bool,
+    pub place: String, // the folder the app is in
 }
 
 /// For tests.

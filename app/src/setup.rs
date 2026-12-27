@@ -149,6 +149,22 @@ pub fn claude_state() -> &'static str {
     }
 }
 
+/// Where the app goes when you pick this folder: into one of its own there. Or why it can't.
+pub fn new_place(picked: &Path, now: &Path) -> Result<PathBuf, String> {
+    const NAME: &str = "Sagestone";
+    let own = picked.file_name().is_some_and(|n| n.eq_ignore_ascii_case(NAME));
+    let to = if own { picked.to_path_buf() } else { picked.join(NAME) };
+    let real = |p: &Path| p.canonicalize().ok();
+    if real(now).is_some_and(|now| Some(&now) == real(&to).as_ref() || Some(&now) == real(picked).as_ref()) {
+        return Err("Sagestone is already in that folder.".into());
+    }
+    // Later updates have no administrator rights either.
+    let test = if to.is_dir() { &to } else { picked }.join("sagestone-test.tmp");
+    std::fs::create_dir(&test).map_err(|_| "Sagestone can't write to that folder without administrator rights. Pick another one.")?;
+    let _ = std::fs::remove_dir(test);
+    Ok(to)
+}
+
 /// Runs Anthropic's own installer.
 pub fn install_claude() -> Result<(), String> {
     let out = quiet("powershell")
@@ -202,6 +218,22 @@ mod tests {
         tidy(old.clone());
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(!old.join("python").exists() && !old.join("ask_claude.py").exists() && old.join("settings.json").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn picks_a_folder_of_its_own() {
+        let base = std::env::temp_dir().join(format!("sagestone-place-{}", std::process::id()));
+        let (now, games, own) = (base.join("AskClaude"), base.join("My Games"), base.join("sagestone"));
+        for folder in [&now, &games, &own] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        assert_eq!(new_place(&games, &now), Ok(games.join("Sagestone")));
+        assert_eq!(new_place(&own, &now), Ok(own.clone())); // no second folder inside
+        assert!(new_place(&now, &now).unwrap_err().contains("already"));
+        assert!(new_place(&own, &own).unwrap_err().contains("already"));
+        assert!(new_place(&base.join("missing"), &now).unwrap_err().contains("can't write"));
+        assert_eq!(std::fs::read_dir(&games).unwrap().count(), 0); // nothing is left behind
         std::fs::remove_dir_all(base).unwrap();
     }
 

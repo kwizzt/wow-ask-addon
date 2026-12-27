@@ -5,9 +5,9 @@ get Claude Code and sign in. Then start WoW and set your key under
 Options > Keybindings > Sagestone. The app waits by the clock: click its icon
 for settings and updates.
 
-You pick the folder while installing. To move it later, run the installer
-again and pick another one. "Start with Windows" is there too, and in the
-settings.
+You pick the folder while installing. To move it later, press Move in the
+settings, or run the installer again and pick another one. "Start with
+Windows" is there too, and in the settings.
 
 Pause it in the settings, or quit it, before copying anything private.
 

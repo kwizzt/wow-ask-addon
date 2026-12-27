@@ -1145,6 +1145,7 @@ end
 
 local function refreshHint()
 	hint:SetShown(box:GetText() == "")
+	if typing.send then typing.send:SetEnabled(trim(plain(box:GetText())) ~= "") end
 end
 
 local function showTyping()
@@ -1412,6 +1413,8 @@ local function buildTyping()
 	button:SetPoint("BOTTOMRIGHT", -16, 14)
 	button:SetText("Send")
 	button:SetScript("OnClick", send)
+	typing.send = button
+	refreshHint()
 
 	local menu = CreateFrame("DropdownButton", nil, typing, "WowStyle1DropdownTemplate")
 	menu:SetWidth(110)

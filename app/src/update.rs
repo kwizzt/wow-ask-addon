@@ -3,6 +3,7 @@ use crate::setup::quiet;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 const REPO: &str = "kwizzt/wow-ask-addon";
@@ -36,10 +37,12 @@ fn number(version: &str) -> Option<([u32; 3], u32)> {
 }
 
 fn read(release: &Value, current: &str) -> Option<Update> {
+    let newer = number(release["tag_name"].as_str()?)? > number(current)?;
+    details(release).filter(|_| newer)
+}
+
+fn details(release: &Value) -> Option<Update> {
     let version = release["tag_name"].as_str()?;
-    if number(version)? <= number(current)? {
-        return None;
-    }
     let home = format!("https://github.com/{REPO}/releases/download/");
     let asset = release["assets"].as_array()?.iter().find(|a| a["name"] == FILE)?;
     Some(Update {
@@ -84,6 +87,40 @@ pub fn find(beta: bool) -> Result<Option<Update>, String> {
 
 /// Starts the new version's installer, which replaces this app once it has closed.
 pub fn install(update: &Update) -> Result<(), String> {
+    start(&download(update)?, None)
+}
+
+/// Puts this same version into another folder, with its own installer. That also moves the shortcuts and
+/// the entry in Windows' list of apps, and takes the program out of the old folder.
+pub fn relocate(to: &Path) -> Result<(), String> {
+    start(&download(&published(env!("CARGO_PKG_VERSION"))?)?, Some(to))
+}
+
+fn published(version: &str) -> Result<Update, String> {
+    let file = folder()?.join("own.json");
+    fetch(&format!("https://api.github.com/repos/{REPO}/releases/tags/v{version}"), 1_000_000, &file)
+        .map_err(|_| "Couldn't get the installer from GitHub. Try again later.")?;
+    let text = std::fs::read(file).map_err(|e| e.to_string())?;
+    let release = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    details(&release).ok_or("This version's installer isn't on GitHub.".into())
+}
+
+fn start(installer: &Path, place: Option<&Path>) -> Result<(), String> {
+    quiet(installer).args(options(place)).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn options(place: Option<&Path>) -> Vec<OsString> {
+    let mut all: Vec<OsString> = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"].map(OsString::from).into();
+    if let Some(place) = place {
+        let mut option = OsString::from("/DIR=");
+        option.push(place);
+        all.push(option);
+    }
+    all
+}
+
+fn download(update: &Update) -> Result<PathBuf, String> {
     let file = folder()?.join(FILE);
     fetch(&update.url, 60_000_000, &file)?;
     let data = std::fs::read(&file).map_err(|e| e.to_string())?;
@@ -91,8 +128,7 @@ pub fn install(update: &Update) -> Result<(), String> {
         let _ = std::fs::remove_file(&file);
         return Err("The download was damaged. Try again.".into());
     }
-    quiet(&file).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"]).spawn().map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -110,6 +146,22 @@ mod tests {
         assert_eq!(read(&release("nightly", good, json!("sha256:ab")), "0.9.0"), None);
         assert_eq!(read(&release("v1.0.0", "https://evil.example/x.exe", json!("sha256:ab")), "0.9.0"), None);
         assert_eq!(read(&release("v1.0.0", good, Value::Null), "0.9.0"), None);
+    }
+
+    #[test]
+    fn moving_names_the_folder() {
+        assert_eq!(options(None).len(), 4); // an update stays where it is
+        assert_eq!(options(Some(Path::new("D:/My Games/Sagestone"))).last().unwrap(), "/DIR=D:/My Games/Sagestone");
+    }
+
+    /// Needs the internet: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn gets_a_published_installer() {
+        let own = published("0.17.0-beta.1").unwrap();
+        assert_eq!(own.version, "0.17.0-beta.1");
+        assert!(std::fs::metadata(download(&own).unwrap()).unwrap().len() > 1_000_000);
+        assert!(published("0.0.1").unwrap_err().contains("GitHub"));
     }
 
     #[test]

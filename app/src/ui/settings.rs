@@ -92,6 +92,7 @@ pub struct Settings {
     update_words: Option<String>, // in place of the notes: how installing goes
     update_failed: bool,
     check_words: (String, bool),
+    place_words: (String, bool), // in place of the folder: how moving goes
     size: (f64, f64),
     items: Vec<Item>,
     tall: f64,
@@ -112,7 +113,7 @@ impl Settings {
     pub fn new(fonts: Fonts, feel: Feel) -> Settings {
         let mut made = Settings {
             fonts, out: Vec::new(), nodes: Vec::new(), feel, now: Status::default(), claude: "checking".into(), claude_problem: String::new(),
-            capturing: false, keys_problem: String::new(), update_words: None, update_failed: false, check_words: Default::default(),
+            capturing: false, keys_problem: String::new(), update_words: None, update_failed: false, check_words: Default::default(), place_words: Default::default(),
             size: SIZE, items: Vec::new(), tall: 0.0, scroll: Anim::still(0.0), notes_scroll: 0.0, notes_most: 0.0, glow: Glow::default(),
             focus: None, ringed: false, focused: false, press: None, grip: None, mouse: None, switches: [Anim::still(0.0); 2],
         };
@@ -153,6 +154,11 @@ impl Settings {
     pub fn install_failed(&mut self, now: f64, problem: &str) {
         self.update_words = Some(problem.into());
         self.update_failed = true;
+        self.lay_out(now);
+    }
+
+    pub fn moving(&mut self, now: f64, words: &str, bad: bool) {
+        self.place_words = (words.into(), bad);
         self.lay_out(now);
     }
 
@@ -414,6 +420,11 @@ impl Settings {
             "Beta gives you new versions early, before they're fully tested."
         };
         y += self.choice(rect(x, y, wide, 0.0), true, "Updates", Id::Channel, &CHANNELS, CHANNELS[usize::from(s.beta)], Some(help));
+        let (words, bad) = self.place_words.clone();
+        let words = if words.is_empty() { s.place.clone() } else { words };
+        let mut actions = [button(Id::PlaceOpen, "Open", Look::Plain), button(Id::PlaceMove, "Move", Look::Plain)];
+        actions[1].off = s.updating;
+        y += self.worded(rect(x, y, wide, 0.0), false, None, "Installed in", Id::PlaceNote, &words, bad, &actions);
         self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
 
@@ -562,6 +573,11 @@ impl Settings {
                 self.out.push(Do::Claude(what));
             }
             Id::AddonGo => self.out.push(Do::ChooseWow),
+            Id::PlaceOpen => self.out.push(Do::OpenPlace),
+            Id::PlaceMove => {
+                self.place_words = Default::default();
+                self.out.push(Do::Relocate);
+            }
             Id::Model(i) => self.out.push(Do::Choose("model", MODELS[i].into())),
             Id::Effort(i) => self.out.push(Do::Choose("effort", EFFORTS[i].into())),
             Id::Theme(i) => self.out.push(Do::Choose("theme", THEMES[i].key.into())),
@@ -717,7 +733,7 @@ impl Settings {
             }
         }
         c.dy = 0.0;
-        let options: Vec<Node> = self.nodes.iter().filter(|n| matches!(n.id, Id::Model(_) | Id::Effort(_))).cloned().collect();
+        let options: Vec<Node> = self.nodes.iter().filter(|n| n.role == Role::Choice && !matches!(n.id, Id::Theme(_))).cloned().collect();
         choices(c, &mut self.fonts, &options, &self.glow, now, 8.0, t.over);
         if self.ringed && self.focused {
             if let Some(n) = self.focus.and_then(|id| self.nodes.iter().find(|n| n.id == id)) {
@@ -768,9 +784,9 @@ mod tests {
         for (id, wish) in [
             (Id::Theme(4), Do::Choose("theme", "forge".into())), (Id::Model(2), Do::Choose("model", "opus".into())), (Id::Effort(4), Do::Choose("effort", "max".into())), (Id::AddonGo, Do::ChooseWow),
             (Id::Spot, Do::Choose("spot", Value::Null)), (Id::Try, Do::TryPopup), (Id::Paused, Do::Choose("paused", true.into())),
-            (Id::Startup, Do::Choose("startup", true.into())), (Id::Channel(1), Do::Choose("channel", "beta".into())), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
+            (Id::Startup, Do::Choose("startup", true.into())), (Id::Channel(1), Do::Choose("channel", "beta".into())), (Id::PlaceOpen, Do::OpenPlace), (Id::PlaceMove, Do::Relocate), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
         ] {
-            if matches!(id, Id::Channel(_) | Id::Check) {
+            if matches!(id, Id::Channel(_) | Id::PlaceOpen | Id::PlaceMove | Id::Check) {
                 s.input(0.0, Input::Key(Key::End, NONE));
             }
             assert_eq!(click(&mut s, id), [wish]);
@@ -795,6 +811,7 @@ mod tests {
     fn everything_fits_in_every_theme() {
         for theme in &THEMES {
             let mut s = new(|s| (s.theme, s.moved, s.update) = (theme.key, true, Some(pretend_update("1.3.0", "- Something new"))));
+            s.now.place = format!("C:\\Users\\{}\\AppData\\Local\\AskClaude", "averylongname".repeat(5)); // one word, longer than a line
             s.claude(0.0, "missing", "");
             for size in [SIZE, LEAST] {
                 s.resize(0.0, size);
@@ -850,19 +867,63 @@ mod tests {
         let mut s = new(|_| {});
         s.resize(0.0, (460.0, 430.0));
         let mut order = Vec::new();
-        for _ in 0..11 {
+        for _ in 0..13 {
             s.input(0.0, Input::Key(Key::Tab, NONE));
             let id = s.focus().unwrap();
             let b = s.nodes.iter().find(|n| n.id == id).unwrap().area;
             assert!(b.y >= 0.0 && b.bottom() <= 430.0, "{id:?} was scrolled into view");
             order.push(id);
         }
-        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Channel(0), Id::Check]);
-        for _ in 0..7 {
+        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Channel(0), Id::PlaceOpen, Id::PlaceMove, Id::Check]);
+        for _ in 0..9 {
             s.input(0.0, Input::Key(Key::Tab, Held { shift: true, ..NONE }));
         }
         s.input(0.0, Input::Key(Key::Space, NONE));
         assert_eq!(std::mem::take(&mut s.out), [Do::Choose("paused", true.into())]);
+    }
+
+    /// How many different colours are painted inside something.
+    fn colours(s: &mut Settings, area: Rect) -> usize {
+        let (w, h) = (s.size.0 as usize, s.size.1 as usize);
+        let (mut pixels, mut shadows) = (vec![0u32; w * h], Vec::new());
+        s.paint(&mut Canvas::new(&mut pixels, w as i32, h as i32, 1.0, &mut shadows), 0.0);
+        let area = area.grow(-6.0); // without its edge
+        let mut seen = std::collections::HashSet::new();
+        for y in area.y as usize..area.bottom() as usize {
+            seen.extend(&pixels[y * w + area.x as usize..y * w + area.right() as usize]);
+        }
+        seen.len()
+    }
+
+    #[test]
+    fn everything_you_can_press_shows_its_words() {
+        for theme in &THEMES {
+            let mut s = new(|s| (s.theme, s.place, s.moved) = (theme.key, "C:\\Apps\\Sagestone".into(), true));
+            s.resize(0.0, (460.0, 2000.0));
+            let all: Vec<Node> = s.nodes.iter().filter(|n| matches!(n.role, Role::Button | Role::Choice)).cloned().collect();
+            assert!(all.iter().any(|n| n.id == Id::Channel(1)) && all.iter().any(|n| n.id == Id::PlaceMove));
+            for n in all {
+                // Letters have soft edges. A face alone has a colour or a slope of one per row.
+                let (count, rows) = (colours(&mut s, n.area), n.area.h as usize);
+                assert!(count > rows + 8, "{theme:?}: {:?} ({}) shows only {count} colours", n.id, n.name);
+            }
+        }
+    }
+
+    #[test]
+    fn moving_to_another_folder() {
+        let mut s = new(|s| s.place = "C:\\Apps\\Sagestone".into());
+        assert_eq!(told(&s, Id::PlaceNote), "Installed in: C:\\Apps\\Sagestone");
+        s.moving(0.0, "Sagestone is already in that folder.", true);
+        assert!(told(&s, Id::PlaceNote).contains("already"));
+        s.input(0.0, Input::Key(Key::End, NONE));
+        assert_eq!(click(&mut s, Id::PlaceMove), [Do::Relocate]);
+        assert!(told(&s, Id::PlaceNote).contains("Apps")); // the old problem is gone
+        s.moving(0.0, "Moving to D:\\Sagestone.", false);
+        let status = Status { updating: true, ..s.now.clone() };
+        s.status(0.0, &status);
+        s.input(0.0, Input::Key(Key::End, NONE));
+        assert!(click(&mut s, Id::PlaceMove).is_empty() && told(&s, Id::PlaceNote).contains("Moving to D:")); // once is enough
     }
 
     #[test]

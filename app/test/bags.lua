@@ -43,6 +43,7 @@ function M:GetParent() return self.parent end
 function M:GetChildren() return unpack(self.children) end
 function M:IsObjectType(k) return self.kind == k or k == "Button" and self.kind == "ItemButton" end
 function M:GetID() return self.id or 0 end
+function M:SetEnabled(on) self.enabled = on end
 function M:SetAlpha(a) self.alpha = a end
 function M:CreateFontString() local t = new("fs") t.parent = self return t end
 function M:CreateTexture() return new("tex") end
@@ -418,6 +419,31 @@ for _, f in ipairs(all) do if f.kind == "Button" and type(f.text) == "string" an
 for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("What should I do with these 3 items from my bags?", 1, true) then copied = f.text end end
 check("asks about every unclear item", has(copied, "Close Helm") and has(copied, "Odd Trinket") and has(copied, "Unknown Orb") and not has(copied, "ID 1,"), copied)
 check("and sends finished quests for the unknown one", has(copied, "every quest I have completed: 501"), copied)
+
+do
+	local send, edit
+	for _, f in ipairs(all) do
+		if f.kind == "Button" and f.text == "Send" then send = f end
+	end
+	-- What is copied for Claude is in a box of its own, so find the one you type in by what it does.
+	for _, f in ipairs(all) do
+		if f.kind == "EditBox" and f.scripts.OnTextChanged and f.scripts.OnEnterPressed then
+			local was = f.text
+			f:SetText("why?")
+			local with = send.enabled
+			f:SetText(" \n ")
+			if with ~= send.enabled then edit = f end
+			f:SetText(was)
+		end
+	end
+	edit:SetText("why?")
+	local with = send.enabled
+	edit:SetText("")
+	local without = send.enabled
+	edit:SetText("  ")
+	check("Send is off until there's something to send", with == true and without == false and send.enabled == false, tostring(with) .. tostring(without))
+	edit:SetText("")
+end
 
 window:Hide()
 AskClaudeCleanup.scripts.OnUpdate(AskClaudeCleanup, 1)

@@ -264,7 +264,13 @@ pub fn status() -> Status {
         version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, beta: saved.beta, keys: saved.keys, moved: saved.spot.is_some(),
         paused, startup: win::starts_with_windows(), addon: around.addon.clone(), update: around.update.clone(),
         shortcut_taken: around.shortcut_taken, updating: around.updating,
+        place: place().map(|p| p.display().to_string()).unwrap_or_default(),
     }
+}
+
+/// The folder this app is in.
+fn place() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|p| p.to_path_buf())
 }
 
 fn status_changed() {
@@ -382,6 +388,34 @@ fn install_update() {
     });
 }
 
+fn relocate() {
+    std::thread::spawn(|| {
+        let Some(picked) = win::pick_folder("Pick where to move Sagestone") else { return };
+        let to = match setup::new_place(&picked, &place().unwrap_or_default()) {
+            Ok(to) => to,
+            Err(problem) => return post(Task::Moving(problem, true)),
+        };
+        {
+            let mut around = around();
+            if around.updating {
+                return;
+            }
+            around.updating = true;
+        }
+        post(Task::Moving(format!("Moving to {}. Sagestone closes and opens again by itself.", to.display()), false));
+        status_changed();
+        let done = update::relocate(&to);
+        around().updating = false;
+        match done {
+            Ok(()) => post(Task::Quit), // the installer opens it in the new folder
+            Err(problem) => {
+                post(Task::Moving(problem, true));
+                status_changed();
+            }
+        }
+    });
+}
+
 /// What the popup or the settings window asks for.
 fn act(wish: Do) {
     match wish {
@@ -399,6 +433,12 @@ fn act(wish: Do) {
         Do::Choose(what, value) => choose(what, value),
         Do::Claude(what) => about_claude(what),
         Do::ChooseWow => choose_wow(),
+        Do::OpenPlace => {
+            if let Some(place) = place() {
+                let _ = setup::quiet("explorer.exe").arg(place).spawn();
+            }
+        }
+        Do::Relocate => relocate(),
         Do::TryPopup => post(Task::Summon),
         Do::CheckUpdate => { std::thread::spawn(|| post(Task::Checked(look_for_update().is_ok()))); }
         Do::InstallUpdate => install_update(),

@@ -76,7 +76,7 @@ Start-Sleep 5
 $old = $app
 $app = 'C:\My Apps\Sagestone'
 $exe = "$app\ask-claude.exe"
-Setup 'dist\SagestoneSetup.exe' "/DIR=`"$app`" /TASKS=startup /RELAUNCH=1"
+Setup 'dist\SagestoneSetup.exe' "`"/DIR=$app`" /TASKS=startup /RELAUNCH=1" # quoted the way the app does it when you press Move
 Wait-For 'it runs from the new folder' { @(Get-Process ask-claude -ErrorAction SilentlyContinue | Where-Object Path -eq $exe).Count -eq 1 }
 Check 'the old folder has no program left' (-not ((Test-Path "$old\ask-claude.exe") -or (Test-Path "$old\unins000.exe")))
 Check 'settings survive the move' ((Get-Content "$old\settings.json" -Raw) -match 'opus')

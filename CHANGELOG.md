@@ -6,6 +6,8 @@
 - Open each of your profession windows once, so it knows which materials your recipes use. Do the same on your alts, and it keeps what they need too.
 - Bagnon works as well as Baganator: bags and banks of all your characters, and the cleanup button in its window. Pick where bags and banks come from under Options, or by right-clicking the button. Without either, Sagestone reads this character's bags from the game.
 - Auction prices from Auctionator or TradeSkillMaster, if you have one: the cleanup list shows what things are worth and sends you to a vendor when that pays about as much, the crafting list compares making with buying, and Claude gets the price of an item you ask about. Pick which one under Options, or turn prices off.
+- The app's settings show which folder it's in. Press Move to put it in another one.
+- Send is dimmed until there's something to send, in the game and in the popup.
 - Beta versions: pick Stable or Beta under Updates in the app's settings. Beta offers new versions before they're fully tested.
 
 ## 0.16.0
