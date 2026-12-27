@@ -882,17 +882,11 @@ mod tests {
         assert_eq!(std::mem::take(&mut s.out), [Do::Choose("paused", true.into())]);
     }
 
-    /// How many different colours are painted inside something.
-    fn colours(s: &mut Settings, area: Rect) -> usize {
+    fn pixels(s: &mut Settings) -> Vec<u32> {
         let (w, h) = (s.size.0 as usize, s.size.1 as usize);
         let (mut pixels, mut shadows) = (vec![0u32; w * h], Vec::new());
         s.paint(&mut Canvas::new(&mut pixels, w as i32, h as i32, 1.0, &mut shadows), 0.0);
-        let area = area.grow(-6.0); // without its edge
-        let mut seen = std::collections::HashSet::<u32>::new();
-        for y in area.y as usize..area.bottom() as usize {
-            seen.extend(&pixels[y * w + area.x as usize..y * w + area.right() as usize]);
-        }
-        seen.len()
+        pixels
     }
 
     #[test]
@@ -900,12 +894,17 @@ mod tests {
         for theme in &THEMES {
             let mut s = new(|s| (s.theme, s.place, s.moved) = (theme.key, "C:\\Apps\\Sagestone".into(), true));
             s.resize(0.0, (460.0, 2000.0));
-            let all: Vec<Node> = s.nodes.iter().filter(|n| matches!(n.role, Role::Button | Role::Choice)).cloned().collect();
-            assert!(all.iter().any(|n| n.id == Id::Channel(1)) && all.iter().any(|n| n.id == Id::PlaceMove));
-            for n in all {
-                // Letters have soft edges. A face alone has a colour or a slope of one per row.
-                let (count, rows) = (colours(&mut s, n.area), n.area.h as usize);
-                assert!(count > rows + 8, "{theme:?}: {:?} ({}) shows only {count} colours", n.id, n.name);
+            let with = pixels(&mut s);
+            let words = |n: &Node| matches!(n.role, Role::Button | Role::Choice) && !matches!(n.id, Id::Theme(_));
+            let all: Vec<usize> = (0..s.nodes.len()).filter(|i| words(&s.nodes[*i])).collect();
+            for id in [Id::Channel(0), Id::Channel(1), Id::PlaceOpen, Id::PlaceMove] {
+                assert!(all.iter().any(|i| s.nodes[*i].id == id), "{id:?} isn't there");
+            }
+            for i in all {
+                let name = std::mem::take(&mut s.nodes[i].name);
+                let changed = pixels(&mut s).iter().zip(&with).filter(|(a, b)| a != b).count();
+                assert!(changed > 20, "{theme:?}: {:?} doesn't show \"{name}\"", s.nodes[i].id);
+                s.nodes[i].name = name;
             }
         }
     }
