@@ -296,6 +296,25 @@ for number, theme in enumerate(("Gilded", "Parchment", "Arcane", "Forge", "Midni
     assert names_in(OVERLAY).count("It is better.") == 2, names_in(OVERLAY)  # the stand-in says that again
     time.sleep(0.6)
     hit(OVERLAY, "New chat")
+    if theme == "Forge":  # its frame starts further out, but it has to follow the mouse and come back just the same
+        x, y = middle(part(OVERLAY, "Close"))
+        drag(x - 330, y, x - 410, y + 60)
+        now = part(OVERLAY, "Close").BoundingRectangle
+        assert (now.left, now.top) == (place.left - 80, place.top + 60), "dragged to %s from %s" % (now, place)
+        hit(OVERLAY, "Close")
+        wait("it closes in Forge", lambda: not shown(), 3)
+        assert saved()["spot"] == [plain.left - 80, plain.top + 60], "%s, not %s" % (saved()["spot"], (plain.left - 80, plain.top + 60))
+        press(0x11, 0x12, 0x78)
+        wait("it opens again in Forge", shown, 5)
+        time.sleep(0.6)
+        again = part(OVERLAY, "Close").BoundingRectangle
+        assert (again.left, again.top) == (now.left, now.top), "it came back at %s, not %s" % (again, now)
+        hit("Sagestone", "Reset place")
+        hit(OVERLAY, "Close")
+        wait("it closes once more", lambda: not shown(), 3)
+        press(0x11, 0x12, 0x78)
+        wait("and opens at its usual place", shown, 5)
+        time.sleep(0.6)
 b = box()
 assert (b.left, b.top) == (plain.left, plain.top), "it did not come back to its place"
 hit(OVERLAY, "Close")
