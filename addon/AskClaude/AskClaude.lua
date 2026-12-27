@@ -1,7 +1,7 @@
 -- Sagestone: builds a marked block of text for you to copy. The Sagestone app
 -- answers it over the game. It never touches the network or the clipboard itself.
 
-BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item or quest, or type"
+BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item, quest or recipe, or type"
 BINDING_NAME_ASKCLAUDE_OPEN = "Type a question"
 
 local HOVER_QUESTION = "What is this item for, and can I safely destroy or sell it? If it is left over from a quest, use the quest check below."
@@ -751,10 +751,63 @@ local function buildBody(question, typed)
 end
 
 ---------------------------------------------------------------------------
+-- Crafting: what a recipe needs, what you have, and what is left to buy
+---------------------------------------------------------------------------
+-- Common materials that profession vendors sell without limit, so the auction house is rarely worth it.
+local VENDOR = {}
+for _, id in ipairs({
+	3371, 3372, 8925, 18256, -- vials
+	2320, 2321, 4291, 8343, 14341, -- threads
+	2324, 2325, 2604, 2605, 4340, 4341, 4342, 6260, 6261, 10290, -- bleach and dyes
+	2880, 3466, 3857, -- fluxes and coal
+	2678, 2692, 3713, 159, -- spices and water
+	4289, 4399, 4400, 4470, 6217, 10647, 10648, -- salt, stocks, wood, rod, ink, parchment
+}) do VENDOR[id] = true end
+
+-- {name, icon, output = item ID, least, most = made each time, materials = {{id, need}}}, or nil
+local function readRecipe(id)
+	local schematic = C_TradeSkillUI and try(C_TradeSkillUI.GetRecipeSchematic, id, false)
+	if type(schematic) ~= "table" or type(schematic.reagentSlotSchematics) ~= "table" then return nil end
+	local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
+	local materials, byID = {}, {}
+	for _, slot in ipairs(schematic.reagentSlotSchematics) do
+		local first = (slot.required or slot.reagentType == basic) and type(slot.reagents) == "table" and slot.reagents[1]
+		local item, need = first and first.itemID, slot.quantityRequired
+		if item and type(need) == "number" and need > 0 then
+			if byID[item] then
+				byID[item].need = byID[item].need + need
+			else
+				byID[item] = {id = item, need = need}
+				materials[#materials + 1] = byID[item]
+			end
+		end
+	end
+	if #materials == 0 then return nil end
+	local least = math.max(1, schematic.quantityMin or 1)
+	return {name = usable(schematic.name) and plain(schematic.name) or "Recipe", icon = schematic.icon, output = schematic.outputItemID,
+		least = least, most = math.max(least, schematic.quantityMax or 1), materials = materials, asked = {}}
+end
+
+-- For making this many: how often to craft, and per material what to use from bags and bank and what to buy.
+local function planCraft(recipe, amount)
+	local crafts, plan, toBuy = math.ceil(amount / recipe.least), {}, 0
+	for _, material in ipairs(recipe.materials) do
+		local bags = try(C_Item.GetItemCount, material.id) or 0
+		local all = math.max(bags, try(C_Item.GetItemCount, material.id, true, false, true, true) or 0)
+		local need = material.need * crafts
+		local use = math.min(need, all)
+		local row = {id = material.id, need = need, use = use, buy = need - use, fromBank = math.max(0, use - bags)}
+		if row.buy > 0 then toBuy = toBuy + 1 end
+		plan[#plan + 1] = row
+	end
+	return crafts, plan, toBuy
+end
+
+---------------------------------------------------------------------------
 -- The small box: type a question, or press Ctrl+C to send one.
 -- The conversation itself is in the app's window, over the game.
 ---------------------------------------------------------------------------
-local TYPE_WIDTH, TYPE_HEIGHT, COPY_WIDTH = 500, 152, 380
+local TYPE_WIDTH, TYPE_HEIGHT, COPY_WIDTH, CRAFT_WIDTH = 500, 152, 380, 440
 local GOLD, WHITE, SOFT = {1, 0.82, 0}, {1, 1, 1}, {0.75, 0.72, 0.65}
 local GREEN, YELLOW = {0.25, 1, 0.25}, {1, 0.9, 0.3}
 local BOOK = "Interface\\Icons\\INV_Misc_Book_09"
@@ -763,6 +816,9 @@ local ASK_HINT = "Type a question. Shift+click or Ctrl+click an item or quest to
 
 local frame, typing, box, scroll, hint -- the box and its typing side
 local copying, copyBox, itemIcon, itemEdge, itemName, asked, checkCard, checkHead, checkText, press, bigText
+local crafting, craftIcon, craftEdge, craftName, craftCount, craftSummary, craftFoot -- the crafting side
+local craftRows = {}
+local recipe -- what readRecipe returned for the recipe on show
 local payload = ""
 local fromTyping = false -- whether Esc goes back to a typed question
 local lastLink, lastLinkTime
@@ -817,6 +873,7 @@ end
 
 local function showTyping()
 	copying:Hide()
+	crafting:Hide()
 	typing:Show()
 	frame:SetSize(TYPE_WIDTH, TYPE_HEIGHT)
 	frame:Show()
@@ -858,9 +915,97 @@ local function showCopy(question, verdict, typed)
 	frame:SetSize(COPY_WIDTH, y + 60 + 16)
 
 	typing:Hide()
+	crafting:Hide()
 	copying:Show()
 	frame:Show()
 	selectPayload()
+end
+
+local newCraftRow -- set below
+
+local function refreshCraft()
+	if not (recipe and crafting:IsVisible()) then return end
+	local amount = craftCount:GetNumber()
+	local crafts, plan, toBuy = planCraft(recipe, amount)
+	if amount < 1 then
+		craftSummary:SetText("Type how many you want to make.")
+		paint(craftSummary, SOFT)
+	else
+		local text = toBuy == 0 and "You have everything." or "Buy " .. toBuy .. (toBuy == 1 and " material." or " different materials.")
+		if recipe.most > 1 then
+			local each = recipe.least == recipe.most and recipe.least or recipe.least .. " to " .. recipe.most
+			text = text .. " Each craft makes " .. each .. ", so craft " .. crafts .. (crafts == 1 and " time." or " times.")
+		end
+		craftSummary:SetText(text)
+		paint(craftSummary, toBuy == 0 and GREEN or YELLOW)
+	end
+
+	local y = 68 + craftSummary:GetStringHeight() + 34
+	for i, item in ipairs(plan) do
+		local row = craftRows[i] or newCraftRow()
+		craftRows[i] = row
+		local name, link = try(C_Item.GetItemInfo, item.id)
+		if not usable(name) and not recipe.asked[item.id] then
+			recipe.asked[item.id] = true -- once, or a failed answer would start it again
+			try(C_Item.RequestLoadItemDataByID, item.id)
+		end
+		local icon, color = itemLook("item:" .. item.id)
+		row.link = usable(link) and link or nil
+		row.item = item.id
+		row.icon:SetTexture(icon)
+		row.name:SetText(usable(name) and plain(name) or "Loading...")
+		paint(row.name, color)
+		row.need:SetText(item.need)
+		row.use:SetText(item.use)
+		row.buy:SetText(item.buy)
+		paint(row.buy, item.buy > 0 and YELLOW or GREEN)
+
+		local notes = {}
+		if item.fromBank > 0 then notes[1] = item.fromBank .. " from your bank" end
+		if item.buy > 0 then
+			local ok, bind = pcall(function() return (select(14, C_Item.GetItemInfo(item.id))) end)
+			if VENDOR[item.id] then
+				notes[#notes + 1] = "vendors sell it"
+			elseif ok and (bind == 1 or bind == 4) then -- binds when picked up, or a quest item
+				notes[#notes + 1] = "soulbound, can't be bought"
+			end
+		end
+		local note = table.concat(notes, "; ")
+		row.note:SetText(note:sub(1, 1):upper() .. note:sub(2))
+		row.name:ClearAllPoints()
+		row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, note ~= "" and 7 or 0)
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", 16, -y)
+		row:Show()
+		y = y + row:GetHeight()
+	end
+	for i = #plan + 1, #craftRows do craftRows[i]:Hide() end
+	craftFoot:ClearAllPoints()
+	craftFoot:SetPoint("TOPLEFT", 18, -y - 8)
+	frame:SetSize(CRAFT_WIDTH, y + 8 + craftFoot:GetStringHeight() + 16)
+end
+
+local function showCraft(found)
+	recipe = found
+	local icon, color = BOOK, GOLD
+	if recipe.output then icon, color = itemLook("item:" .. recipe.output) end
+	craftIcon:SetTexture(recipe.icon or icon)
+	craftEdge:SetVertexColor(color[1], color[2], color[3])
+	craftName:SetText(recipe.name)
+	paint(craftName, color)
+	payload = ""
+	typing:Hide()
+	copying:Hide()
+	crafting:Show()
+	frame:Show()
+	craftCount:SetText("1")
+	refreshCraft()
+	-- Wait a frame so the key itself isn't typed into the box.
+	C_Timer.After(0, function()
+		if not crafting:IsVisible() then return end
+		craftCount:SetFocus()
+		craftCount:HighlightText()
+	end)
 end
 
 local function ask(question, typed)
@@ -1073,6 +1218,83 @@ local function buildCopying()
 	end)
 end
 
+function newCraftRow()
+	local row = CreateFrame("Button", nil, crafting)
+	row:SetSize(CRAFT_WIDTH - 32, 34)
+	row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+	row.icon = row:CreateTexture(nil, "ARTWORK")
+	row.icon:SetPoint("LEFT", 2, 0)
+	row.icon:SetSize(26, 26)
+	row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	row.name = newText(row, "GameFontHighlight", WHITE, CRAFT_WIDTH - 32 - 36 - 190)
+	row.name:SetMaxLines(1)
+	row.note = newText(row, "GameFontHighlightSmall", SOFT, CRAFT_WIDTH - 32 - 36 - 190)
+	row.note:SetMaxLines(1)
+	row.note:SetPoint("LEFT", row.icon, "RIGHT", 8, -8)
+	for key, right in pairs({need = 132, use = 68, buy = 4}) do
+		row[key] = newText(row, "GameFontHighlight", WHITE, 60)
+		row[key]:SetJustifyH("RIGHT")
+		row[key]:SetPoint("RIGHT", -right, 0)
+	end
+	row:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		if pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. self.item) then GameTooltip:Show() end
+	end)
+	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- With the auction house open, the game puts a Shift+clicked item in its search box.
+	row:SetScript("OnClick", function(self)
+		if self.link and HandleModifiedItemClick then HandleModifiedItemClick(self.link) end
+	end)
+	return row
+end
+
+local function buildCrafting()
+	crafting = CreateFrame("Frame", nil, frame)
+	crafting:SetAllPoints()
+	crafting:Hide()
+	craftIcon = crafting:CreateTexture(nil, "ARTWORK")
+	craftIcon:SetPoint("TOPLEFT", 18, -16)
+	craftIcon:SetSize(38, 38)
+	craftIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	craftEdge = crafting:CreateTexture(nil, "OVERLAY")
+	craftEdge:SetPoint("TOPLEFT", craftIcon, -1, 1)
+	craftEdge:SetPoint("BOTTOMRIGHT", craftIcon, 1, -1)
+	craftEdge:SetTexture("Interface\\Common\\WhiteIconFrame")
+	craftName = newText(crafting, "GameFontNormalMed2", WHITE, CRAFT_WIDTH - 68 - 90)
+	craftName:SetPoint("TOPLEFT", 68, -17)
+	craftName:SetMaxLines(1)
+	local question = newText(crafting, "GameFontHighlight", SOFT)
+	question:SetPoint("TOPLEFT", craftName, "BOTTOMLEFT", 0, -5)
+	question:SetText("How many are you making?")
+
+	craftCount = CreateFrame("EditBox", nil, crafting, "InputBoxTemplate")
+	craftCount:SetSize(54, 24)
+	craftCount:SetPoint("TOPRIGHT", -20, -24)
+	craftCount:SetAutoFocus(false)
+	craftCount:SetNumeric(true)
+	craftCount:SetMaxLetters(4)
+	craftCount:SetJustifyH("CENTER")
+	craftCount:SetScript("OnTextChanged", refreshCraft)
+	craftCount:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	craftCount:SetScript("OnEscapePressed", function() frame:Hide() end)
+
+	craftSummary = newText(crafting, "GameFontNormal", WHITE, CRAFT_WIDTH - 36)
+	craftSummary:SetPoint("TOPLEFT", 18, -66)
+	for key, right in pairs({["Need"] = 132, ["Use yours"] = 68, ["Buy (AH)"] = 4}) do
+		local head = newText(crafting, "GameFontNormalSmall", GOLD, 62)
+		head:SetJustifyH("RIGHT")
+		head:SetPoint("TOPRIGHT", craftSummary, "BOTTOMRIGHT", 2 - right, -14)
+		head:SetText(key)
+	end
+	craftFoot = newText(crafting, "GameFontDisableSmall", nil, CRAFT_WIDTH - 36)
+	craftFoot:SetText("Press Enter to walk around with this open. At the auction house, Shift+click a material to put it in the search box.")
+
+	-- Counts follow your bags while the list is open.
+	crafting:RegisterEvent("BAG_UPDATE_DELAYED")
+	crafting:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+	crafting:SetScript("OnEvent", refreshCraft)
+end
+
 local function build()
 	frame = CreateFrame("Frame", "AskClaudeFrame", UIParent)
 	frame:Hide()
@@ -1103,6 +1325,7 @@ local function build()
 	tinsert(UISpecialFrames, "AskClaudeFrame")
 	buildTyping()
 	buildCopying()
+	buildCrafting()
 end
 
 function AskClaude_Open()
@@ -1126,12 +1349,12 @@ local function fullLink(link, text)
 	return "|cffffffff|H" .. link .. "|h" .. (text:find("^%[") and text or "[" .. text .. "]") .. "|h|r"
 end
 
-local function addKeyHint(tooltip)
+local function addKeyHint(tooltip, words)
 	if AskClaudeDB.noHint then return end
 	local key = try(GetBindingKey, "ASKCLAUDE_HOVER")
 	if not usable(key) then return end
 	local name = try(GetBindingText, key)
-	tooltip:AddLine((usable(name) and name or key) .. ": Ask Sagestone", 0.56, 0.85, 0.79)
+	tooltip:AddLine((usable(name) and name or key) .. ": " .. (words or "Ask Sagestone"), 0.56, 0.85, 0.79)
 	tooltip:Show() -- makes room for the line
 end
 
@@ -1181,6 +1404,41 @@ local function questUnderMouse()
 	end
 end
 
+-- The recipe under the mouse in the profession window, and whether the mouse is right on it
+-- (its row or its icon) rather than somewhere else on its page.
+local function recipeUnderMouse()
+	for _, spot in ipairs(try(GetMouseFoci) or {}) do
+		local depth, below = 0, nil
+		while type(spot) == "table" and depth < 12 do
+			if try(spot.IsForbidden, spot) then break end
+			local data = try(spot.GetElementData, spot)
+			if type(data) == "table" and data.GetData then data = try(data.GetData, data) end
+			local info = type(data) == "table" and data.recipeInfo
+			local id = type(info) == "table" and number(info.recipeID)
+			if id then return id, true end
+			id = type(spot.recipeSchematic) == "table" and number(spot.recipeSchematic.recipeID)
+			if id then return id, below ~= nil and below == spot.OutputIcon end
+			below, spot, depth = spot, try(spot.GetParent, spot), depth + 1
+		end
+	end
+end
+
+local function openCraft(id)
+	local found = id and readRecipe(id)
+	if not found then return false end
+	if InCombatLockdown() then complain("Sagestone can't be used in combat.") return true end
+	if not frame then build() end
+	showCraft(found)
+	return true
+end
+
+local function overRecipe(_, row)
+	if AskClaudeDB.noHint then return end
+	-- The game only shows a tooltip here when the name is cut off.
+	if not GameTooltip:IsShown() then GameTooltip:SetOwner(row, "ANCHOR_RIGHT") end
+	addKeyHint(GameTooltip, "How many to buy?")
+end
+
 -- Returns the link, and whether it was posted in chat rather than something of yours.
 local function hoveredLink()
 	if chatLink and mouseIsOver(chatLink.frame) then return chatLink.link, true end
@@ -1200,8 +1458,12 @@ end
 -- One key for everything: it asks about what the mouse is over, and anywhere else you can type.
 function AskClaude_AskHovered()
 	local link, posted = hoveredLink()
+	local recipeID, exact = recipeUnderMouse()
+	if (exact or not link) and openCraft(recipeID) then return end
 	if not link then AskClaude_Open() return end
 	local kind, id = link:match("|H(%a+):(%d+)")
+	-- Recipes linked in chat are enchant links, whatever the profession.
+	if kind == "enchant" and openCraft(tonumber(id)) then return end
 	local lines = {}
 	if GameTooltip:IsShown() then
 		for i = 2, try(GameTooltip.NumLines, GameTooltip) or 0 do
@@ -1232,6 +1494,7 @@ function watchLinks()
 		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkEnter", overChatLink, "AskClaude")
 		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkLeave", leftChatLink, "AskClaude")
 		EventRegistry:RegisterCallback("QuestMapLogTitleButton.OnEnter", function() addKeyHint(GameTooltip) end, "AskClaude")
+		EventRegistry:RegisterCallback("Professions.RecipeListOnEnter", overRecipe, "AskClaude")
 	end
 	if SetItemRef then
 		hooksecurefunc("SetItemRef", function(link, text) clickedLink = fullLink(link, text) or clickedLink end)

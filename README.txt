@@ -24,6 +24,10 @@ USING IT
               it, using Questie's data. No copying needed for that part.
               Ready about 15-30 seconds after you log in.
    Quest:     the same key works on quests in your log and tracker.
+   Recipe:    the same key over a recipe in your profession window. Type how
+              many you're making to see what to use and what to buy.
+              At the auction house, Shift+click a material to search for it.
+              No copying needed.
    Chat link: hover over an item or quest someone posted, press the key.
    Question:  same key while not over any of those, or type /sagestone. Write it,
               Shift+click or Ctrl+click items to link them, Enter, Ctrl+C.

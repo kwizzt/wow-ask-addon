@@ -1,6 +1,6 @@
 [package]
 name = "ask-claude"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2021"
 description = "Sagestone: ask Claude about WoW Forever, over the game (unofficial)"
 build = "build.rs"

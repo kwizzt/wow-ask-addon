@@ -4,6 +4,7 @@ An unofficial World of Warcraft: Forever addon for asking Claude about items, qu
 
 - Compares an item with each of your saved equipment sets
 - Checks whether a leftover quest item is still needed (uses Questie's data)
+- Works out what to buy for crafting
 - Can include bags and banks, your alts' too (uses Baganator's data)
 - Comes in five themes: Midnight, Gilded, Parchment, Arcane and Forge
 
@@ -25,6 +26,7 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 
 - **An item:** hover over it, press your key, then Ctrl+C. The answer opens in a small window over the game, and you can keep chatting there. Play in windowed fullscreen so it stays visible.
 - **A quest:** the same key works on quests in your log and tracker.
+- **A recipe:** hover over it in your profession window, press the key and type how many you're making. You see what to use from your bags and bank, and what to buy. No Ctrl+C needed.
 - **Links in chat:** hover over an item or quest someone posted and press the key. No need to click it.
 - **Any question:** press the same key while not over any of those, type it, press Enter, then Ctrl+C.
 - **Bring the answers back:** Ctrl+Shift+Space, which you can change in the app's Settings.

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.15.0
+
+- Hover over a recipe in your profession window, press your key and type how many you're making. The box shows for each material how many you need, how many you can use from your bags and bank, and how many to buy.
+- The list follows your bags while it's open. At the auction house, Shift+click a material to put it in the search box.
+- It also works on recipes people link in chat. Nothing is sent to Claude for this, so there's no Ctrl+C.
+
 ## 0.14.0
 
 - Quest chains show as a numbered list: each quest's name, where to go and what to do, with the one you're on marked and tags for group, dungeon and raid quests.
