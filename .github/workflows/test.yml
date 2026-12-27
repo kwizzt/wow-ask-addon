@@ -1,7 +1,7 @@
 name: Test
 on:
   push:
-    branches: [main, full-rename]
+    branches: [main]
 permissions:
   contents: read
 jobs:
