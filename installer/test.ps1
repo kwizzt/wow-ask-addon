@@ -65,6 +65,7 @@ $web = "$env:LOCALAPPDATA\io.github.kwizzt.askclaude"
 Wait-For '0.9.0 runs' { (Get-Process ask-claude -ErrorAction SilentlyContinue) -and (Test-Path $web) }
 Start-Sleep 6
 Wait-For '0.9.0 has the old addon' { Test-Path "$addons\AskClaude\AskClaude.toc" }
+if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null } # some machines never had one
 Set-ItemProperty $run 'Ask Claude' "`"$first\ask-claude.exe`" --hidden"
 Setup 'dist\AskClaudeSetup.exe' '/RELAUNCH=1'
 Wait-For 'it is updated from 0.9.0 and opens' { (Running) -and (Get-Item $exe).Length -lt 3MB }
