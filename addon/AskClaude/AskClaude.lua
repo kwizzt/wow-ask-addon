@@ -100,6 +100,85 @@ end
 local function idOf(link) return usable(link) and tonumber(link:match("item:(%d+)")) or nil end
 
 ---------------------------------------------------------------------------
+-- Auction prices, as Auctionator or TradeSkillMaster last saw them
+---------------------------------------------------------------------------
+local priceOf, money, priceAge, priceNote, addPriceChoices -- used further down
+
+do
+-- Each gives the price of one in copper, and how many days old that is if known.
+local PRICES = {
+	{key = "auctionator", name = "Auctionator",
+		here = function()
+			local api = Auctionator and Auctionator.API and Auctionator.API.v1
+			return api and type(api.GetAuctionPriceByItemID) == "function"
+		end,
+		read = function(id, link)
+			local api = Auctionator.API.v1
+			-- By link first: gear of one name can have different stats.
+			local price = link and slotsFor(link) and try(api.GetAuctionPriceByItemLink, "Sagestone", link)
+			return price or try(api.GetAuctionPriceByItemID, "Sagestone", id), try(api.GetAuctionAgeByItemID, "Sagestone", id)
+		end},
+	{key = "tsm", name = "TradeSkillMaster",
+		here = function() return TSM_API and type(TSM_API.GetCustomPriceValue) == "function" end,
+		read = function(id, link)
+			local item = link and slotsFor(link) and try(TSM_API.ToItemString, link)
+			local wanted = "first(DBRecent, DBMinBuyout, DBMarket)"
+			return usable(item) and try(TSM_API.GetCustomPriceValue, wanted, item) or try(TSM_API.GetCustomPriceValue, wanted, "i:" .. id)
+		end},
+}
+
+-- Price in copper, days, and where it is from. Automatic asks each addon until one knows.
+function priceOf(id, link)
+	if AskClaudeDB.prices == "none" then return end
+	local chosen
+	for _, source in ipairs(PRICES) do
+		if source.key == AskClaudeDB.prices and source.here() then chosen = source end
+	end
+	for _, source in ipairs(PRICES) do
+		if (not chosen or chosen == source) and source.here() then
+			local price, days = source.read(id, link)
+			if type(price) == "number" and price > 0 then return price, type(days) == "number" and days or nil, source.name end
+		end
+	end
+end
+
+function money(copper)
+	copper = math.floor(copper + 0.5)
+	local gold, silver = math.floor(copper / 10000), math.floor(copper / 100) % 100
+	if gold >= 100 or gold > 0 and silver == 0 then return gold .. "g" end
+	if gold > 0 then return gold .. "g " .. silver .. "s" end
+	if silver > 0 then return silver .. "s" end
+	return copper .. "c"
+end
+
+function priceAge(days) return days == 0 and "seen today" or days == 1 and "seen yesterday" or "seen " .. days .. " days ago" end
+
+-- One line about what an item sells for, or nil if no addon knows.
+function priceNote(id, link)
+	local price, days, from = priceOf(id, link)
+	if not price then return nil end
+	local note = "Auction house price: about " .. money(price) .. " each (" .. from .. (days and ", " .. priceAge(days) or "") .. ")."
+	local facts = {pcall(C_Item.GetItemInfo, link or id)}
+	local vendor = facts[1] and facts[12]
+	return note .. (type(vendor) == "number" and vendor > 0 and " Vendors pay " .. money(vendor) .. " each." or "")
+end
+
+function addPriceChoices(root)
+	root:CreateTitle("Auction prices from")
+	local names = {}
+	for _, source in ipairs(PRICES) do if source.here() then names[#names + 1] = source.name end end
+	root:CreateRadio("Automatic: " .. (names[1] and table.concat(names, ", then ") or "none loaded"),
+		function() return AskClaudeDB.prices == nil end, function() AskClaudeDB.prices = nil end)
+	for _, source in ipairs(PRICES) do
+		local here = source.here() and true or false
+		root:CreateRadio(source.name .. (here and "" or " (not loaded)"), function() return AskClaudeDB.prices == source.key end,
+			function() AskClaudeDB.prices = source.key end):SetEnabled(here)
+	end
+	root:CreateRadio("Don't use prices", function() return AskClaudeDB.prices == "none" end, function() AskClaudeDB.prices = "none" end)
+end
+end
+
+---------------------------------------------------------------------------
 -- Which quests use an item (from QuestieDB, which Questie installs)
 ---------------------------------------------------------------------------
 local questDB
@@ -411,6 +490,7 @@ local function describeItem(link, parts)
 	local text = tooltipText(link)
 	parts[#parts + 1] = "\nLinked item (ID " .. (id or "?") .. "):\n" .. text
 	if id then hoverNotes(id, text, parts) end
+	if id then parts[#parts + 1] = priceNote(id, link) end
 	local slots = slotsFor(link)
 	if not slots then
 		if id then describeQuestUse(link, id, parts) end
@@ -945,6 +1025,44 @@ local function readRecipe(id)
 		least = least, most = math.max(least, schematic.quantityMax or 1), materials = materials, asked = {}}
 end
 
+-- What the missing materials cost, next to buying the finished thing.
+local function craftCost(recipe, amount, plan)
+	local cost, known, unknown, vendors, oldest, from = 0, 0, 0, false, nil, nil
+	local function use(id)
+		local price, days, source = priceOf(id)
+		if price then
+			from = from or source
+			oldest = days and math.max(days, oldest or 0) or oldest
+		end
+		return price
+	end
+	for _, row in ipairs(plan) do
+		if row.buy > 0 then
+			if VENDOR[row.id] then
+				vendors = true
+			else
+				local price = use(row.id)
+				if price then cost, known, row.cost = cost + price * row.buy, known + 1, price * row.buy else unknown = unknown + 1 end
+			end
+		end
+	end
+	local words = {}
+	if known > 0 then
+		words[1] = "Missing materials: about " .. money(cost) .. (vendors and ", plus what vendors sell" or "")
+			.. (unknown > 0 and ", without " .. unknown .. " that " .. (unknown == 1 and "has" or "have") .. " no known price" or "") .. "."
+	end
+	local each = recipe.output and use(recipe.output)
+	if each then
+		local whole = each * amount
+		words[#words + 1] = "Buying " .. (amount == 1 and "it" or "all " .. amount) .. " finished: about " .. money(whole) .. "."
+		if known > 0 and unknown == 0 and math.abs(whole - cost) > whole * 0.05 then
+			words[#words + 1] = cost < whole and "Crafting is cheaper." or "Buying is cheaper."
+		end
+	end
+	if #words == 0 then return nil end
+	return table.concat(words, " "), "Prices from " .. from .. (oldest and ", the oldest " .. priceAge(oldest) or "") .. "."
+end
+
 -- For making this many: how often to craft, and per material what to use from bags and bank and what to buy.
 local function planCraft(recipe, amount)
 	local crafts, plan, toBuy = math.ceil(amount / recipe.least), {}, 0
@@ -975,6 +1093,7 @@ local frame, typing, box, scroll, hint -- the box and its typing side
 local copying, copyBox, itemIcon, itemEdge, itemName, asked, checkCard, checkHead, checkText, press, bigText
 local crafting, craftIcon, craftEdge, craftName, craftCount, craftSummary, craftFoot -- the crafting side
 local craftRows = {}
+local CRAFT_FOOT = "Press Enter to walk around with this open. At the auction house, Shift+click a material to put it in the search box."
 local recipe -- what readRecipe returned for the recipe on show
 local payload = ""
 local fromTyping = false -- whether Esc goes back to a typed question
@@ -1093,8 +1212,10 @@ local function refreshCraft()
 			local each = recipe.least == recipe.most and recipe.least or recipe.least .. " to " .. recipe.most
 			text = text .. " Each craft makes " .. each .. ", so craft " .. crafts .. (crafts == 1 and " time." or " times.")
 		end
-		craftSummary:SetText(text)
+		local cost, source = craftCost(recipe, amount, plan)
+		craftSummary:SetText(text .. (cost and "\n" .. cost or ""))
 		paint(craftSummary, toBuy == 0 and GREEN or YELLOW)
+		craftFoot:SetText((source and source .. " " or "") .. CRAFT_FOOT)
 	end
 
 	local y = 68 + craftSummary:GetStringHeight() + 34
@@ -1119,6 +1240,7 @@ local function refreshCraft()
 
 		local notes = {}
 		if item.fromBank > 0 then notes[1] = item.fromBank .. " from your bank" end
+		if item.cost then notes[#notes + 1] = "about " .. money(item.cost) .. " to buy" end
 		if item.buy > 0 then
 			local ok, bind = pcall(function() return (select(14, C_Item.GetItemInfo(item.id))) end)
 			if VENDOR[item.id] then
@@ -1308,6 +1430,8 @@ local function buildTyping()
 		if #sets > 0 then root:CreateDivider() end
 		addBagChoices(root)
 		root:CreateDivider()
+		addPriceChoices(root)
+		root:CreateDivider()
 		root:CreateTitle("When hovering")
 		root:CreateCheckbox("Show tooltips for chat links", function() return not AskClaudeDB.noTips end,
 			function() AskClaudeDB.noTips = not AskClaudeDB.noTips or nil end)
@@ -1446,7 +1570,7 @@ local function buildCrafting()
 		head:SetText(key)
 	end
 	craftFoot = newText(crafting, "GameFontDisableSmall", nil, CRAFT_WIDTH - 36)
-	craftFoot:SetText("Press Enter to walk around with this open. At the auction house, Shift+click a material to put it in the search box.")
+	craftFoot:SetText(CRAFT_FOOT)
 
 	-- Counts follow your bags while the list is open.
 	crafting:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -1676,6 +1800,9 @@ local GROUPS = {
 local ORDER = {"keep", "sell", "auction", "destroy", "ask"}
 local MAX_ASKED = 25
 
+local learnRecipes, sortBags -- set below
+
+do
 -- Hearthstone and tools you'd have to buy or make again.
 local TOOLS = {}
 for _, id in ipairs({
@@ -1693,7 +1820,7 @@ local function myRecipes()
 end
 
 local learning = 0
-local function learnRecipes()
+function learnRecipes()
 	learning = learning + 1
 	local mine, turn = myRecipes(), learning
 	C_Timer.After(0.5, function() -- the game sends this many times in a row
@@ -1822,8 +1949,29 @@ local function judge(item, now)
 	return "ask", item.class == 1 and "A spare bag" or "I can't tell what it's for"
 end
 
+-- What it is worth, which can change where it goes: the auction house keeps 5% and takes effort.
+local GAIN = 5000 -- for less than 50 silver in all, a vendor is easier
+local function weigh(item)
+	if item.group ~= "sell" and (item.group ~= "auction") then return end
+	local tradable = item.group == "auction" or not item.bound and item.bind ~= 1 and item.bind ~= 4
+	local price, days, from = nil, nil, nil
+	if tradable then price, days, from = priceOf(item.id, item.link) end
+	local vendor = item.worth and item.vendor or 0
+	if price then
+		item.price = "Auction house: about " .. money(price) .. " each (" .. from .. (days and ", " .. priceAge(days) or "") .. ")"
+		local gain = (price * 0.95 - vendor) * item.count
+		if item.group == "auction" and vendor > 0 and (gain < GAIN and price * 0.95 < vendor * 2) then
+			item.group, item.why = "sell", "Vendors pay about as much"
+		elseif item.group == "sell" and gain >= GAIN and price * 0.95 >= vendor * 2 then
+			item.group, item.why = "auction", item.why .. ", but worth more here"
+		end
+	end
+	local each = item.group == "sell" and vendor or price
+	item.total = each and each > 0 and each * item.count or nil
+end
+
 -- Reads your bags and sorts everything: {keep = {item...}, ...}, slots taken by group, and the group for each slot.
-local function sortBags()
+function sortBags()
 	local now = {
 		level = try(UnitLevel, "player") or 1, sets = comparedSets(), inSet = {}, objectives = readObjectives(),
 		professions = myProfessions(), recipes = myRecipes(), quests = questDB ~= nil and indexReady,
@@ -1833,7 +1981,7 @@ local function sortBags()
 	end
 	local result, free, where = {}, 0, {}
 	for _, key in ipairs(ORDER) do result[key] = {} end
-	local seen = {}
+	local seen, order = {}, {}
 	for bag = 0, LAST_BAG do
 		for slot = 1, try(C_Container.GetContainerNumSlots, bag) or 0 do
 			local info = try(C_Container.GetContainerItemInfo, bag, slot)
@@ -1849,22 +1997,27 @@ local function sortBags()
 						name = usable(info.itemName) and plain(info.itemName) or plain(link):match("%[(.-)%]") or "?",
 						quality = info.quality or 1, bound = info.isBound, opens = info.hasLoot,
 						worth = not info.hasNoValue and facts[12] ~= 0, minLevel = facts[6], subType = facts[8], loc = loc, class = class,
-						starts = type(quest) == "table" and quest.questID or nil,
+						starts = type(quest) == "table" and quest.questID or nil, vendor = facts[12], bind = facts[15],
 					}
-					item.group, item.why = judge(item, now)
 					seen[link] = item
-					table.insert(result[item.group], item)
+					order[#order + 1] = item
 				end
 				item.count, item.stacks = item.count + (info.stackCount or 1), item.stacks + 1
-				if GROUPS[item.group].frees then free = free + 1 end
 				where[bag * 1000 + slot] = item
 			end
 		end
+	end
+	for _, item in ipairs(order) do
+		item.group, item.why = judge(item, now)
+		weigh(item)
+		table.insert(result[item.group], item)
+		if GROUPS[item.group].frees then free = free + item.stacks end
 	end
 	for _, key in ipairs(ORDER) do
 		table.sort(result[key], function(a, b) return a.name < b.name or a.name == b.name and a.link < b.link end)
 	end
 	return result, free, where, now.quests
+end
 end
 
 ---------------------------------------------------------------------------
@@ -1880,7 +2033,7 @@ local function overButton(self)
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 	GameTooltip:SetText("Clean up bags", 1, 1, 1)
 	GameTooltip:AddLine("Shows what to keep, sell, auction or destroy. It never does any of it for you.", nil, nil, nil, true)
-	GameTooltip:AddLine("Right-click: choose your bag addon", 0.56, 0.85, 0.79)
+	GameTooltip:AddLine("Right-click: choose your bag and price addons", 0.56, 0.85, 0.79)
 	GameTooltip:Show()
 end
 
@@ -1894,7 +2047,11 @@ local function newBagButton(parent, size)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	button:SetScript("OnClick", function(self, which)
 		if which ~= "RightButton" then AskClaude_CleanUp() return end
-		if MenuUtil then MenuUtil.CreateContextMenu(self, function(_, root) addBagChoices(root) end) end
+		if MenuUtil then MenuUtil.CreateContextMenu(self, function(_, root)
+			addBagChoices(root)
+			root:CreateDivider()
+			addPriceChoices(root)
+		end) end
 	end)
 	return button
 end
@@ -2058,6 +2215,9 @@ local function newRow()
 	row.icon:SetPoint("LEFT", 10, 0)
 	row.icon:SetSize(24, 24)
 	row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	row.total = newText(row, "GameFontHighlightSmall", GOLD, 62)
+	row.total:SetJustifyH("RIGHT")
+	row.total:SetPoint("RIGHT", -4, 7)
 	row.name = newText(row, "GameFontHighlight", WHITE, INNER - 46)
 	row.name:SetPoint("LEFT", row.icon, "RIGHT", 7, 7)
 	row.name:SetMaxLines(1)
@@ -2070,6 +2230,7 @@ local function newRow()
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		if pcall(GameTooltip.SetBagItem, GameTooltip, self.item.bag, self.item.slot) then
 			GameTooltip:AddLine(self.item.why, 0.56, 0.85, 0.79, true) -- in full, if the row cut it off
+			if self.item.price then GameTooltip:AddLine(self.item.price, 0.56, 0.85, 0.79, true) end
 			GameTooltip:Show()
 		end
 	end)
@@ -2098,7 +2259,9 @@ function drawList()
 			heads[h] = heads[h] or newHead()
 			local head, color = heads[h], GROUPS[key].color
 			head.key = key
-			head.text:SetText(GROUPS[key].name .. " (" .. #items .. ")")
+			local total = 0
+			for _, item in ipairs(items) do total = total + (item.total or 0) end
+			head.text:SetText(GROUPS[key].name .. " (" .. #items .. ")" .. (total > 0 and ": about " .. money(total) or ""))
 			head.bar:SetColorTexture(color[1], color[2], color[3])
 			paint(head.text, color)
 			head.sign:SetText(open[key] and "Hide" or "Show")
@@ -2113,6 +2276,8 @@ function drawList()
 				row.icon:SetTexture(item.icon)
 				row.name:SetText(item.name .. (item.count > 1 and " x" .. item.count or "") .. (item.stacks > 1 and " (" .. item.stacks .. " slots)" or ""))
 				paint(row.name, look)
+				row.total:SetText(item.total and money(item.total) or "")
+				row.name:SetWidth(INNER - 46 - (item.total and 66 or 0))
 				row.why:SetText(item.why)
 				row:SetPoint("TOPLEFT", 0, -y)
 				row:Show()
@@ -2145,6 +2310,7 @@ local function askUnsure()
 		local item = items[i]
 		parts[#parts + 1] = "\nItem in my bags (ID " .. item.id .. ", I have " .. item.count .. (item.bound and ", soulbound" or "") .. "):\n" .. tooltipText(item.link)
 		parts[#parts + 1] = "The addon wasn't sure: " .. item.why
+		if not item.bound then parts[#parts + 1] = priceNote(item.id, item.link) end
 		local _, lines, unknown = questCheck(item.id, item.name, item.class, objectives)
 		if #lines > 0 then parts[#parts + 1] = table.concat(lines, "\n") end
 		unknownQuest = unknownQuest or unknown and item.class == 12

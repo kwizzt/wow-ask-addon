@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 pub const SIZE: (f64, f64) = (460.0, 820.0);
 pub const LEAST: (f64, f64) = (420.0, 420.0);
+const CHANNELS: [&str; 2] = ["stable", "beta"];
 const NOTES: f64 = 130.0; // the most room for an update's notes, which scroll beyond that
 
 /// The words for a key, by its Windows number.
@@ -404,6 +405,18 @@ impl Settings {
         self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
 
+        let (at, top) = (self.items.len(), y);
+        let help = if s.beta {
+            "You get new versions early, before they're fully tested."
+        } else if s.version.contains("-beta") {
+            "You keep this beta until a newer finished version is out."
+        } else {
+            "Beta gives you new versions early, before they're fully tested."
+        };
+        y += self.choice(rect(x, y, wide, 0.0), true, "Updates", Id::Channel, &CHANNELS, CHANNELS[usize::from(s.beta)], Some(help));
+        self.card(at, rect(x, top, wide, y - top), false);
+        y += 12.0;
+
         let check = self.fonts.text("Check for updates", t.button(), None).width + 20.0;
         self.items.push(Item::Button(Id::Check, Look::Quiet));
         self.nodes.push(Node::new(Id::Check, Role::Button, rect(x - 6.0, y, check, 34.0), "Check for updates"));
@@ -566,6 +579,11 @@ impl Settings {
                 self.update_failed = false;
                 self.out.push(Do::InstallUpdate);
             }
+            Id::Channel(i) if (i == 1) != self.now.beta => {
+                self.check_words = ("Checking...".into(), false);
+                (self.update_words, self.update_failed) = (None, false);
+                self.out.push(Do::Choose("channel", CHANNELS[i].into()));
+            }
             Id::Check => {
                 self.check_words = ("Checking...".into(), false);
                 self.out.push(Do::CheckUpdate);
@@ -582,9 +600,9 @@ impl Settings {
                     self.focus_on(next, now);
                 }
             }
-            (Key::Left | Key::Right, Some(id @ (Id::Model(i) | Id::Effort(i) | Id::Theme(i)))) => {
+            (Key::Left | Key::Right, Some(id @ (Id::Model(i) | Id::Effort(i) | Id::Theme(i) | Id::Channel(i)))) => {
                 let to = if key == Key::Right { i + 1 } else { i.wrapping_sub(1) };
-                let next = match id { Id::Model(_) => Id::Model(to), Id::Theme(_) => Id::Theme(to), _ => Id::Effort(to) };
+                let next = match id { Id::Model(_) => Id::Model(to), Id::Theme(_) => Id::Theme(to), Id::Channel(_) => Id::Channel(to), _ => Id::Effort(to) };
                 if self.nodes.iter().any(|n| n.id == next) {
                     self.activate(next, now);
                     (self.focus, self.ringed) = (Some(next), true);
@@ -750,9 +768,9 @@ mod tests {
         for (id, wish) in [
             (Id::Theme(4), Do::Choose("theme", "forge".into())), (Id::Model(2), Do::Choose("model", "opus".into())), (Id::Effort(4), Do::Choose("effort", "max".into())), (Id::AddonGo, Do::ChooseWow),
             (Id::Spot, Do::Choose("spot", Value::Null)), (Id::Try, Do::TryPopup), (Id::Paused, Do::Choose("paused", true.into())),
-            (Id::Startup, Do::Choose("startup", true.into())), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
+            (Id::Startup, Do::Choose("startup", true.into())), (Id::Channel(1), Do::Choose("channel", "beta".into())), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
         ] {
-            if id == Id::Check {
+            if matches!(id, Id::Channel(_) | Id::Check) {
                 s.input(0.0, Input::Key(Key::End, NONE));
             }
             assert_eq!(click(&mut s, id), [wish]);
@@ -832,19 +850,34 @@ mod tests {
         let mut s = new(|_| {});
         s.resize(0.0, (460.0, 430.0));
         let mut order = Vec::new();
-        for _ in 0..10 {
+        for _ in 0..11 {
             s.input(0.0, Input::Key(Key::Tab, NONE));
             let id = s.focus().unwrap();
             let b = s.nodes.iter().find(|n| n.id == id).unwrap().area;
             assert!(b.y >= 0.0 && b.bottom() <= 430.0, "{id:?} was scrolled into view");
             order.push(id);
         }
-        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Check]);
-        for _ in 0..6 {
+        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Channel(0), Id::Check]);
+        for _ in 0..7 {
             s.input(0.0, Input::Key(Key::Tab, Held { shift: true, ..NONE }));
         }
         s.input(0.0, Input::Key(Key::Space, NONE));
         assert_eq!(std::mem::take(&mut s.out), [Do::Choose("paused", true.into())]);
+    }
+
+    #[test]
+    fn choosing_a_channel() {
+        let mut s = new(|_| {});
+        s.input(0.0, Input::Key(Key::End, NONE));
+        assert!(click(&mut s, Id::Channel(0)).is_empty()); // it is that already
+        assert_eq!(click(&mut s, Id::Channel(1)), [Do::Choose("channel", "beta".into())]);
+        assert_eq!(told(&s, Id::CheckNote), "Checking...");
+        let on = |s: &Settings, id| s.nodes.iter().any(|n| n.id == id && n.on);
+        assert!(on(&s, Id::Channel(0)) && !on(&s, Id::Channel(1))); // until the app says so
+        let mut s = new(|s| s.beta = true);
+        assert!(on(&s, Id::Channel(1)));
+        s.input(0.0, Input::Key(Key::End, NONE));
+        assert_eq!(click(&mut s, Id::Channel(0)), [Do::Choose("channel", "stable".into())]);
     }
 
     #[test]

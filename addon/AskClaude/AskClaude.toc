@@ -3,7 +3,7 @@
 ## IconTexture: Interface\AddOns\AskClaude\icon
 ## Notes: Ask Claude about items, quests and your character. Uses copy and paste.
 ## Version: 0.17.0
-## OptionalDeps: Syndicator, Baganator, BagBrother, Bagnon, Bagnonium, QuestieDB, Questie
+## OptionalDeps: Syndicator, Baganator, BagBrother, Bagnon, Bagnonium, Auctionator, TradeSkillMaster, QuestieDB, Questie
 ## SavedVariables: AskClaudeDB
 
 AskClaude.lua

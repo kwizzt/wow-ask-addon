@@ -46,6 +46,9 @@ USING IT
               stored. Needs Baganator or Bagnon, and each alt logged in once
               with it. Pick which under Options, next to Send. Questions you type get the full lists. Asking about an
               item only sends where you have that item. Off until you tick it.
+   Prices:    with Auctionator or TradeSkillMaster, the cleanup and crafting lists
+              show what things cost, and questions about an item include it.
+              Pick which under Options, or turn it off there.
    Macro:     /sagestone hover    (use it from a key while hovering)
 
 GOOD TO KNOW
@@ -55,7 +58,8 @@ GOOD TO KNOW
    - For non-gear items it also sends the quests that use the item. If Questie
      has none, it sends the ID numbers of the quests you've completed.
    - The app asks GitHub every few hours if there is a newer version. It only
-     installs one when you press Install. Type /reload in WoW afterwards.
+     installs one when you press Install. Pick Beta under Updates in the
+     settings to be offered versions before they are fully tested. Type /reload in WoW afterwards.
    - Text without the addon's marker is dropped: not saved, logged or sent.
    - Windows clipboard history (Win+V), if on, keeps your questions.
    - Blizzard has not approved this app. Use it at your own risk.

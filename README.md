@@ -6,6 +6,7 @@ An unofficial World of Warcraft: Forever addon for asking Claude about items, qu
 - Checks whether a leftover quest item is still needed (uses Questie's data)
 - Works out what to buy for crafting
 - Sorts your bags into keep, sell, auction and safe to destroy
+- Uses auction prices from Auctionator or TradeSkillMaster, if you have one
 - Can include bags and banks, your alts' too (uses Baganator's or Bagnon's data)
 - Comes in five themes: Midnight, Gilded, Parchment, Arcane and Forge
 
@@ -19,7 +20,7 @@ After that the app waits by the clock. Click its icon for settings, themes and u
 
 The app isn't signed, so Windows may warn about an unknown publisher (**More info > Run anyway**). If Smart App Control is on, it blocks the app completely.
 
-**Optional addons:** Questie for leftover quest item checks, and Baganator or Bagnon for your banks and your alts' bags. If you have both, pick one under **Options** in the question box.
+**Optional addons:** Questie for leftover quest item checks, and Baganator or Bagnon for your banks and your alts' bags. Auctionator or TradeSkillMaster for auction prices. If you have more than one, pick under **Options** in the question box.
 
 **Addon only:** download `AskClaude.zip` from [Releases](../../releases/latest), copy `addon\AskClaude` into `World of Warcraft\_forever_\Interface\AddOns\`, and paste the copied questions into any Claude chat.
 
@@ -33,10 +34,18 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 - **Any question:** press the same key while not over any of those, type it, press Enter, then Ctrl+C.
 - **Bring the answers back:** Ctrl+Shift+Space, which you can change in the app's Settings.
 
+## Beta versions
+
+In the app's settings, set **Updates** to **Beta** to get new versions before they're fully tested. Switch back to **Stable** any time: you keep the beta you have until a newer finished version is out.
+
 ## Good to know
 
 - While the app is open and not paused, it checks everything you copy for the addon's marker. Unmarked text is dropped: not saved, logged or sent.
 - Blizzard has not approved the companion app. Use it at your own risk.
+
+## Release it
+
+Run **Actions > Release > Run workflow** and pick who gets it. **beta** publishes the version in the code as its next beta, such as 0.17.0-beta.2, for people who picked Beta. **stable** publishes it for everyone.
 
 ## Build it
 

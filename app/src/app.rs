@@ -261,7 +261,7 @@ pub fn status() -> Status {
     let paused = chat().paused;
     let around = around();
     Status {
-        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, keys: saved.keys, moved: saved.spot.is_some(),
+        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, beta: saved.beta, keys: saved.keys, moved: saved.spot.is_some(),
         paused, startup: win::starts_with_windows(), addon: around.addon.clone(), update: around.update.clone(),
         shortcut_taken: around.shortcut_taken, updating: around.updating,
     }
@@ -284,6 +284,12 @@ pub fn tray_again() {
 fn choose(what: &str, value: Value) {
     match (what, &value) {
         ("model" | "effort" | "theme", Value::String(_)) => store::set(what, value),
+        ("channel", Value::String(_)) => {
+            store::set("channel", value);
+            around().update = None; // it may be one this channel doesn't get
+            say(Say::Newer(None));
+            std::thread::spawn(|| post(Task::Checked(look_for_update().is_ok())));
+        }
         ("paused", Value::Bool(on)) => {
             chat().paused = *on;
             post(Task::Tray { paused: *on });
@@ -343,7 +349,11 @@ fn choose_wow() {
 }
 
 fn look_for_update() -> Result<(), String> {
-    let found = update::find()?;
+    let beta = store::load().beta;
+    let found = update::find(beta)?;
+    if store::load().beta != beta {
+        return Ok(()); // the channel was changed meanwhile, and is looked at on its own
+    }
     around().update = found.clone();
     status_changed();
     say(Say::Newer(found.map(|u| u.version)));

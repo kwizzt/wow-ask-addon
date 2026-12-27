@@ -2,7 +2,7 @@
 # and dist\AskClaude.zip for updating from the older Python app.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
-$version = ([regex]'(?m)^version = "([0-9.]+)"').Match((Get-Content app\Cargo.toml -Raw)).Groups[1].Value
+$version = ([regex]'(?m)^version = "([0-9.]+(?:-beta\.[0-9]+)?)"').Match((Get-Content app\Cargo.toml -Raw)).Groups[1].Value
 Push-Location app
 cargo test --release
 if ($LASTEXITCODE -ne 0) { throw 'The tests failed.' }

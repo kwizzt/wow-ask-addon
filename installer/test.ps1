@@ -14,7 +14,7 @@ function Setup($file, $options) {
 $app = "$env:LOCALAPPDATA\AskClaude"
 $exe = "$app\ask-claude.exe"
 $addon = 'C:\World of Warcraft\_forever_\Interface\AddOns\AskClaude'
-$version = ([regex]'(?m)^version = "([0-9.]+)"').Match((Get-Content app\Cargo.toml -Raw)).Groups[1].Value
+$version = ([regex]'(?m)^version = "([0-9.]+(?:-beta\.[0-9]+)?)"').Match((Get-Content app\Cargo.toml -Raw)).Groups[1].Value
 New-Item -ItemType Directory -Force 'C:\World of Warcraft\_forever_\Interface\AddOns' | Out-Null
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Sagestone.lnk'
 function Running { @(Get-Process ask-claude -ErrorAction SilentlyContinue).Count -gt 0 }

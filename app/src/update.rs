@@ -24,9 +24,15 @@ impl Update {
     }
 }
 
-fn number(version: &str) -> Option<[u32; 3]> {
-    let parts: Vec<u32> = version.trim_start_matches('v').split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
-    parts.try_into().ok()
+/// "1.2.0-beta.3" comes before "1.2.0", and after "1.2.0-beta.2".
+fn number(version: &str) -> Option<([u32; 3], u32)> {
+    let version = version.trim_start_matches('v');
+    let (main, beta) = match version.split_once("-beta.") {
+        Some((main, beta)) => (main, beta.parse().ok()?),
+        None => (version, u32::MAX),
+    };
+    let parts: Vec<u32> = main.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    Some((parts.try_into().ok()?, beta))
 }
 
 fn read(release: &Value, current: &str) -> Option<Update> {
@@ -42,6 +48,12 @@ fn read(release: &Value, current: &str) -> Option<Update> {
         url: asset["browser_download_url"].as_str().filter(|u| u.starts_with(&home))?.to_string(),
         digest: asset["digest"].as_str()?.strip_prefix("sha256:")?.to_string(),
     })
+}
+
+/// The newest of all releases, betas included.
+fn newest(releases: &Value, current: &str) -> Option<Update> {
+    let found = releases.as_array()?.iter().filter(|r| r["draft"] != true).filter_map(|r| read(r, current));
+    found.max_by_key(|u| number(&u.version))
 }
 
 /// Downloads with the curl that comes with Windows.
@@ -60,11 +72,14 @@ fn folder() -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-pub fn find() -> Result<Option<Update>, String> {
+/// GitHub's "latest" is never a beta. With `beta`, whichever version is newest counts.
+pub fn find(beta: bool) -> Result<Option<Update>, String> {
     let file = folder()?.join("latest.json");
-    fetch(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 1_000_000, &file)?;
+    let which = if beta { "releases?per_page=20" } else { "releases/latest" };
+    fetch(&format!("https://api.github.com/repos/{REPO}/{which}"), 2_000_000, &file)?;
     let text = std::fs::read(file).map_err(|e| e.to_string())?;
-    Ok(read(&serde_json::from_slice(&text).map_err(|e| e.to_string())?, env!("CARGO_PKG_VERSION")))
+    let found: Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    Ok(if beta { newest(&found, env!("CARGO_PKG_VERSION")) } else { read(&found, env!("CARGO_PKG_VERSION")) })
 }
 
 /// Starts the new version's installer, which replaces this app once it has closed.
@@ -95,5 +110,24 @@ mod tests {
         assert_eq!(read(&release("nightly", good, json!("sha256:ab")), "0.9.0"), None);
         assert_eq!(read(&release("v1.0.0", "https://evil.example/x.exe", json!("sha256:ab")), "0.9.0"), None);
         assert_eq!(read(&release("v1.0.0", good, Value::Null), "0.9.0"), None);
+    }
+
+    #[test]
+    fn betas_come_before_their_version() {
+        let order = ["0.9.0", "0.10.0-beta.1", "0.10.0-beta.2", "0.10.0-beta.10", "0.10.0", "0.10.1-beta.1"];
+        for pair in order.windows(2) {
+            assert!(number(pair[0]).unwrap() < number(pair[1]).unwrap(), "{pair:?}");
+        }
+        assert!(["0.10.0-beta", "0.10.0-beta.x", "0.10.0-rc.1", "0.10"].iter().all(|v| number(v).is_none()));
+
+        let release = |version: &str, draft: bool| json!({"tag_name": format!("v{version}"), "draft": draft, "assets": [{"name": FILE, "digest": "sha256:ab",
+            "browser_download_url": format!("https://github.com/kwizzt/wow-ask-addon/releases/download/v{version}/{FILE}")}]});
+        let find = |all: &[Value], current: &str| newest(&json!(all), current).map(|u| u.version);
+        let all = [release("0.11.0", true), release("0.10.0-beta.2", false), release("0.10.0-beta.1", false), release("0.9.0", false)];
+        assert_eq!(find(&all, "0.9.0").as_deref(), Some("0.10.0-beta.2"));
+        assert_eq!(find(&all, "0.10.0-beta.2"), None);
+        // The finished version replaces its betas, and an older fix published later doesn't.
+        let all = [release("0.9.1", false), release("0.10.0", false), release("0.10.0-beta.2", false)];
+        assert_eq!(find(&all, "0.10.0-beta.2").as_deref(), Some("0.10.0"));
     }
 }

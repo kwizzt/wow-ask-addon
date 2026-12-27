@@ -15,6 +15,7 @@ pub struct Settings {
     pub model: String,
     pub effort: String,
     pub theme: String,
+    pub beta: bool, // whether new versions are offered before they are finished
     pub keys: (u32, u32), // held keys (1 Alt, 2 Ctrl, 4 Shift) and the key itself
     pub spot: Option<(i32, i32)>,
 }
@@ -39,6 +40,7 @@ fn from(v: &Value) -> Settings {
         model: pick("model", &MODELS, "sonnet"),
         effort: pick("effort", &EFFORTS, "medium"),
         theme: pick("theme", &THEMES, "midnight"),
+        beta: v["channel"] == "beta",
         keys: keys.filter(|k| usable(*k)).unwrap_or((6, 0x20)), // Ctrl+Shift+Space
         spot: pair("spot").and_then(|(x, y)| Some((i32::try_from(x).ok()?, i32::try_from(y).ok()?))),
     }
@@ -73,6 +75,7 @@ mod tests {
         assert_eq!(from(&json!({"keys": [-1, 65], "spot": [1]})), usual);
         let mine = from(&json!({"model": "opus", "effort": "max", "keys": [0, 0x78], "spot": [-900, 40], "theme": "Dark"}));
         assert_eq!((mine.model.as_str(), mine.keys, mine.spot), ("opus", (0, 0x78), Some((-900, 40))));
+        assert!(from(&json!({"channel": "beta"})).beta && !from(&json!({"channel": true})).beta && !usual.beta);
         assert_eq!((mine.theme.as_str(), from(&json!({"theme": "forge"})).theme.as_str()), ("midnight", "forge")); // "Dark" is from an older app
     }
 }

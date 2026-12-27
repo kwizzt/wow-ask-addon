@@ -21,6 +21,7 @@ function M:IsShown() return self.shown end
 function M:IsVisible() local o = self while o do if not o.shown then return false end o = o.parent end return true end
 function M:SetText(t) self.text = tostring(t) if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end end
 function M:GetText() return self.text end
+function M:GetNumber() return tonumber(self.text) or 0 end
 function M:SetScript(k, f) self.scripts[k] = f end
 function M:HookScript(k, f) local old = self.scripts[k] self.scripts[k] = function(...) if old then old(...) end f(...) end end
 function M:RegisterEvent(e) self.events[e] = true end
@@ -228,13 +229,26 @@ local function check(name, ok, got) print((ok and "ok    " or "FAILED ") .. name
 
 local which = arg[1]
 if not which then
-	for _, w in ipairs({"baganator", "bagnon", "both", "none"}) do
+	for _, w in ipairs({"baganator", "bagnon", "both", "none", "prices"}) do
 		print("-- " .. w)
 		if os.execute("lua5.1 " .. arg[0] .. " " .. w) ~= 0 then failures = failures + 1 end
 	end
 	os.exit(failures == 0 and 0 or 1)
 end
 
+local AH = {[4] = 500, [5] = 30000, [8] = 105, [11] = 9000, [20] = 200000, [19] = 1}
+local function loadPrices()
+	Auctionator = {API = {v1 = {
+		GetAuctionPriceByItemID = function(who, id) assert(type(who) == "string" and type(id) == "number") return AH[id] end,
+		GetAuctionPriceByItemLink = function(who, l) assert(type(who) == "string" and l:find("|Hitem:")) return AH[idOf(l)] end,
+		GetAuctionAgeByItemID = function(_, id) return id == 5 and 3 or 0 end,
+	}}}
+	TSM_API = {ToItemString = function(l) return "i:" .. idOf(l) end, GetCustomPriceValue = function(wanted, item)
+		assert(wanted:find("DBMarket") and item:find("^i:%d+$"))
+		return item == "i:6" and 990000 or item == "i:5" and 40000 or nil
+	end}
+end
+if which == "prices" then loadPrices() end
 if which == "baganator" or which == "both" then loadBaganator() end
 if which == "bagnon" or which == "both" then loadBagnon() end
 dofile((arg[0]:gsub("app/test/bags%.lua$", "")) .. "addon/AskClaude/AskClaude.lua")
@@ -290,7 +304,7 @@ elseif which == "bagnon" then
 	AskClaudeDB.bags = nil
 	run(21)
 	check("names it doesn't know are asked for", requested == 1, requested)
-elseif which == "none" then
+elseif which == "none" or which == "prices" then
 	check("own bags without any bag addon", has(text, "Bags of Anna Bright (this character): Broken Tooth x5") and has(text, "unknown without Baganator or Bagnon") and not has(text, "Bank of"), text)
 end
 
@@ -336,10 +350,54 @@ fire("TRADE_SKILL_LIST_UPDATE")
 run(2)
 fire("BAG_UPDATE_DELAYED")
 l = list()
+if which == "prices" then
+	local function shown(id) for _, f in ipairs(all) do if f.item and f.total and f:IsVisible() and f.item.id == id then return f.total.text, f.item.price end end end
+	check("a stack's value", shown(5) == "120g" and has(select(2, shown(5)), "about 3g each (Auctionator, seen 3 days ago)"), tostring(shown(5)) .. " " .. tostring(select(2, shown(5))))
+	check("TSM fills in what Auctionator doesn't know", shown(6) == "99g" and has(select(2, shown(6)), "(TradeSkillMaster)"), shown(6))
+	check("not worth the auction house", l[8][1] == "sell" and l[8][2] == "Vendors pay about as much", l[8][1] .. " " .. l[8][2])
+	check("worth more than a vendor pays", l[11][1] == "auction" and has(l[11][2], "worth more here"), l[11][1] .. " " .. l[11][2])
+	check("soulbound things have no price", shown(9) == "1s" and select(2, shown(9)) == nil, shown(9))
+	local heads = ""
+	for _, f in ipairs(all) do if f.key and f.sign and f:IsVisible() then heads = heads .. f.text.text .. "\n" end end
+	check("each group's total", has(heads, "Try the auction house (5): about 223g"), heads)
+	check("TSM alone can be picked", choose("TradeSkillMaster"), "")
+	fire("BAG_UPDATE_DELAYED")
+	check("and is used alone", shown(5) == "160g" and list()[8][1] == "auction", shown(5))
+	check("prices can be turned off", choose("Don't use prices"), "")
+	fire("BAG_UPDATE_DELAYED")
+	check("then nothing changes places", shown(5) == "" and list()[8][1] == "auction", shown(5))
+	check("automatic again", choose("Automatic: Auctionator, then TradeSkillMaster"), "")
+
+	-- Crafting: 20 of a thing that needs 2 bars and 1 lotus each, with 20 bars and 40 lotus here.
+	RECIPES[902] = {name = "Elixir", learned = true, uses = 4}
+	ITEMS[20] = {"Elixir", 1, 0, "", 50, 40, 10}
+	local simple = C_TradeSkillUI.GetRecipeSchematic
+	C_TradeSkillUI.GetRecipeSchematic = function(id)
+		if id ~= 902 then return simple(id) end
+		local function slot(item, n) return {reagents = {{itemID = item}}, quantityRequired = n, reagentType = 1} end
+		return {name = "Elixir", outputItemID = 20, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {slot(4, 2), slot(5, 3), slot(8925, 1)}}
+	end
+	AskClaudeCleanup:Hide()
+	local row = CreateFrame("Button", nil, UIParent)
+	row.GetElementData = function() return {recipeInfo = {recipeID = 902}} end
+	GetMouseFoci = function() return {row} end
+	AskClaude_AskHovered()
+	for _, f in ipairs(all) do if f.kind == "EditBox" and f.template == "InputBoxTemplate" then f:SetText("20") end end
+	local words = {}
+	for _, f in ipairs(all) do if f.kind == "fs" and f:IsVisible() then words[#words + 1] = f.text end end
+	words = table.concat(words, "\n")
+	check("what crafting costs", has(words, "Missing materials: about 41g, plus what vendors sell. Buying all 20 finished: about 400g. Crafting is cheaper."), words)
+	check("and how old that is", has(words, "Prices from Auctionator, the oldest seen 3 days ago."), words)
+	check("what each material costs", has(words, "7 from your bank; about 39g to buy"), words)
+	AskClaudeFrame:Hide()
+	AskClaude_CleanUp()
+	l = list()
+end
 local expected = {
 	[6948] = "keep", [1] = "sell", [2] = "destroy", [3] = "keep", [4] = "keep", [5] = "auction", [6] = "auction", [7] = "keep", [8] = "auction",
 	[9] = "sell", [10] = "ask", [11] = "sell", [12] = "keep", [13] = "auction", [14] = "auction", [15] = "keep", [16] = "ask", [17] = "destroy", [18] = "ask", [19] = "keep",
 }
+if which == "prices" then expected[8], expected[11] = "sell", "auction" end
 for id, group in pairs(expected) do
 	if not (l[id] and l[id][1] == group) then check(ITEMS[id][1] .. " -> " .. group, false, l[id] and l[id][1] .. ", " .. l[id][2]) end
 end

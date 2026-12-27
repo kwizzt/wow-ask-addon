@@ -67,6 +67,7 @@ pub struct Status {
     pub model: String,
     pub effort: String,
     pub theme: &'static str,
+    pub beta: bool,
     pub keys: (u32, u32),
     pub moved: bool,
     pub paused: bool,

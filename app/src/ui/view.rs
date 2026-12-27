@@ -43,6 +43,7 @@ pub enum Id {
     Try,
     Paused,
     Startup,
+    Channel(usize),
     Check,
     CheckNote,
     Label(usize),

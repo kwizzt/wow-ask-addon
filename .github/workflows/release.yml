@@ -1,7 +1,14 @@
 name: Release
-# Run by hand: Actions > Release > Run workflow. Publishes the version in the code.
+# Run by hand: Actions > Release > Run workflow. Publishes the version in the code, as that version or as its next beta.
+# The app offers betas only to people who picked Beta in its settings.
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Who gets it
+        type: choice
+        options: [beta, stable]
+        default: beta
 permissions:
   contents: write
 jobs:
@@ -18,11 +25,26 @@ jobs:
           git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check version and code
+        env:
+          CHANNEL: ${{ inputs.channel }}
         run: |
           V="$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' app/Cargo.toml | head -1)"
           test -n "$V"
           grep -qx "## Version: $V" addon/AskClaude/AskClaude.toc
           grep -qx "## $V" CHANGELOG.md
+          echo "BASE=$V" >> "$GITHUB_ENV"
+          TAGS="$(git ls-remote --tags origin | sed 's#.*refs/tags/##')"
+          if grep -qx "v$V" <<< "$TAGS"; then echo "::error::$V is already released. Raise the version first."; exit 1; fi
+          if [ "$CHANNEL" = beta ]; then
+            LAST="$(sed -n "s/^v$V-beta\.\([0-9]*\)$/\1/p" <<< "$TAGS" | sort -n | tail -1)"
+            FULL="$V-beta.$(( ${LAST:-0} + 1 ))"
+            sed -i "s/^version = \"$V\"$/version = \"$FULL\"/" app/Cargo.toml
+            sed -i "/^name = \"ask-claude\"$/{n;s/\"$V\"/\"$FULL\"/}" app/Cargo.lock
+            sed -i "s/^## Version: $V$/## Version: $FULL/" addon/AskClaude/AskClaude.toc
+            grep -qx "version = \"$FULL\"" app/Cargo.toml && grep -qx "version = \"$FULL\"" app/Cargo.lock
+            grep -qx "## Version: $FULL" addon/AskClaude/AskClaude.toc
+            V="$FULL"
+          fi
           echo "V=$V" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
@@ -44,5 +66,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
-          gh release create "v$V" dist/SagestoneSetup.exe dist/AskClaudeSetup.exe dist/AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt
+          awk -v v="## $BASE" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
+          if [ "$V" = "$BASE" ]; then KIND=--latest; else KIND=--prerelease; fi
+          gh release create "v$V" "$KIND" dist/SagestoneSetup.exe dist/AskClaudeSetup.exe dist/AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt
