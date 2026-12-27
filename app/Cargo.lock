@@ -36,21 +36,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ask-claude"
-version = "0.17.0"
-dependencies = [
- "accesskit",
- "accesskit_windows",
- "rfd",
- "serde_json",
- "sha2",
- "windows",
- "windows-core",
- "windows-sys 0.61.2",
- "winresource",
-]
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -333,6 +318,21 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "sagestone"
+version = "0.17.0"
+dependencies = [
+ "accesskit",
+ "accesskit_windows",
+ "rfd",
+ "serde_json",
+ "sha2",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
+ "winresource",
+]
 
 [[package]]
 name = "serde"

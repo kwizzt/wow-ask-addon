@@ -215,10 +215,10 @@ pub fn run(start: impl FnOnce(), act: impl Fn(Do) + 'static, task: impl Fn(Task)
         CURSOR.set(LoadCursorW(None, IDC_ARROW).unwrap_or_default());
         TASKBAR.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let icon = LoadIconW(Some(this.into()), PCWSTR(1 as *const u16)).unwrap_or_default();
-        let class = WNDCLASSW { lpfnWndProc: Some(hear), hInstance: this.into(), hIcon: icon, lpszClassName: w!("AskClaude"), ..Default::default() };
+        let class = WNDCLASSW { lpfnWndProc: Some(hear), hInstance: this.into(), hIcon: icon, lpszClassName: w!("Sagestone"), ..Default::default() };
         RegisterClassW(&class);
         let make = |style: WINDOW_EX_STYLE, title: PCWSTR| {
-            CreateWindowExW(style, w!("AskClaude"), title, WS_POPUP, 0, 0, 0, 0, None, None, Some(this.into()), None).expect("Windows makes a window")
+            CreateWindowExW(style, w!("Sagestone"), title, WS_POPUP, 0, 0, 0, 0, None, None, Some(this.into()), None).expect("Windows makes a window")
         };
         let hub = make(WS_EX_TOOLWINDOW, w!("Sagestone hub"));
         HUB.store(hub.0 as isize, Ordering::SeqCst);
@@ -542,7 +542,7 @@ fn open_settings() {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY), &mut info);
         let area = info.rcWork;
-        let Ok(window) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("AskClaude"), w!("Sagestone"), style, area.left + 40, area.top + 40, 400, 400,
+        let Ok(window) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Sagestone"), w!("Sagestone"), style, area.left + 40, area.top + 40, 400, 400,
                                          None, None, Some(this.into()), None) else { return };
         let scale = scale_of(window);
         let mut r = RECT { left: 0, top: 0, right: (settings::SIZE.0 * scale) as i32, bottom: (settings::SIZE.1 * scale) as i32 };

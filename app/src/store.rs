@@ -1,13 +1,38 @@
 //! Your settings, kept in the same file the older app used.
 use crate::protocol::{EFFORTS, MODELS};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const THEMES: [&str; 5] = ["midnight", "gilded", "parchment", "arcane", "forge"];
 
+fn base() -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "LOCALAPPDATA" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
+}
+
 pub fn folder() -> PathBuf {
-    let base = std::env::var_os(if cfg!(windows) { "LOCALAPPDATA" } else { "HOME" });
-    base.map(PathBuf::from).unwrap_or_default().join("AskClaude")
+    base().join("Sagestone")
+}
+
+/// Where everything was while the app was called Ask Claude.
+pub fn old_folder() -> PathBuf {
+    base().join("AskClaude")
+}
+
+/// Takes over the settings from the old folder, unless there are newer ones already.
+pub fn adopt(old: &Path, new: &Path) {
+    for name in ["settings.json", "wow-folder.txt"] {
+        let (from, to) = (old.join(name), new.join(name));
+        if !from.is_file() {
+            continue;
+        }
+        if to.exists() {
+            let _ = std::fs::remove_file(from);
+        } else {
+            let _ = std::fs::create_dir_all(new);
+            let _ = std::fs::rename(from, to);
+        }
+    }
+    let _ = std::fs::remove_dir(old); // only works if nothing else is in it
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -66,6 +91,21 @@ pub fn set(key: &str, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_over_the_old_settings_once() {
+        let base = std::env::temp_dir().join(format!("sagestone-adopt-{}", std::process::id()));
+        let (old, new) = (base.join("AskClaude"), base.join("Sagestone"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "mine").unwrap();
+        adopt(&old, &new);
+        assert!(!old.exists() && std::fs::read_to_string(new.join("settings.json")).unwrap() == "mine");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "older").unwrap();
+        adopt(&old, &new);
+        assert!(!old.exists() && std::fs::read_to_string(new.join("settings.json")).unwrap() == "mine");
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn ignores_what_makes_no_sense() {

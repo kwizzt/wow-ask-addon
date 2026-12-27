@@ -252,18 +252,18 @@ end
 if which == "prices" then loadPrices() end
 if which == "baganator" or which == "both" then loadBaganator() end
 if which == "bagnon" or which == "both" then loadBagnon() end
-dofile((arg[0]:gsub("app/test/bags%.lua$", "")) .. "addon/AskClaude/AskClaude.lua")
-for _, f in ipairs(all) do if f.events.ADDON_LOADED then f.scripts.OnEvent(f, "ADDON_LOADED", "AskClaude") end end
+dofile((arg[0]:gsub("app/test/bags%.lua$", "")) .. "addon/Sagestone/Sagestone.lua")
+for _, f in ipairs(all) do if f.events.ADDON_LOADED then f.scripts.OnEvent(f, "ADDON_LOADED", "Sagestone") end end
 local function fire(event) for _, f in ipairs(all) do if f.events[event] then f.scripts.OnEvent(f, event) end end end
 
 -- What a question would carry: the storage text is what Claude gets.
 local copied
 local function storageText()
-	AskClaudeDB.storage = true
-	AskClaude_Open()
+	SagestoneDB.storage = true
+	Sagestone_Open()
 	for _, f in ipairs(all) do if f.kind == "EditBox" and f.scripts.OnEnterPressed and f:IsVisible() then f.text = "Where is my lotus?" IsShiftKeyDown = function() end f.scripts.OnEnterPressed(f) break end end
 	for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("^%[%[WOWASK") then copied = f.text end end
-	for _, f in ipairs(all) do if f == AskClaudeFrame then f:Hide() end end
+	for _, f in ipairs(all) do if f == SagestoneFrame then f:Hide() end end
 	return copied or ""
 end
 local function has(text, part) return text:find(part, 1, true) ~= nil end
@@ -292,7 +292,7 @@ if which == "both" then
 	check("so can the game", choose("The game"), "")
 	text = storageText()
 	check("choosing the game switches", not has(text, "Bert Stone") and not has(text, "Cleo"), text)
-	check("and back to automatic", choose("Automatic: Baganator") and AskClaudeDB.bags == nil, AskClaudeDB.bags)
+	check("and back to automatic", choose("Automatic: Baganator") and SagestoneDB.bags == nil, SagestoneDB.bags)
 elseif which == "bagnon" then
 	check("own bags and bank, without mail or gear", has(text, "Bags of Anna Bright (this character): Hearthstone, Purple Lotus x40\n") and has(text, "Bank of Anna Bright (this character): Purple Lotus x7\n"), text)
 	check("alts", has(text, "Bags of Bert Stone (Mage alt): Purple Lotus x11\nBank of Bert Stone (Mage alt): item 77 x2"), text)
@@ -300,9 +300,9 @@ elseif which == "bagnon" then
 	check("no guild or shared bank", not has(text, "Guild") and not has(text, "x500") and not has(text, "x99"), text)
 	local _, offered = choose()
 	check("Baganator is offered as not loaded", offered["Baganator (not loaded)"] == false and offered["Bagnon"] == true, "")
-	AskClaudeDB.bags = "baganator"
+	SagestoneDB.bags = "baganator"
 	check("a choice that isn't loaded falls back", has(storageText(), "Bert Stone"), "")
-	AskClaudeDB.bags = nil
+	SagestoneDB.bags = nil
 	run(21)
 	check("names it doesn't know are asked for", requested == 1, requested)
 elseif which == "none" or which == "prices" then
@@ -338,13 +338,13 @@ end
 local function openKeep() for _, f in ipairs(all) do if f.key == "keep" and f.sign then f.scripts.OnClick(f) end end end
 
 button.scripts.OnClick(button, "LeftButton")
-check("the list opens", AskClaudeCleanup and AskClaudeCleanup:IsVisible(), "")
+check("the list opens", SagestoneCleanup and SagestoneCleanup:IsVisible(), "")
 check("keep starts closed", list()[6948] == nil, "")
 local early = list()
 if which ~= "bagnon" then check("nothing is called safe to destroy before the quests are read", early[2][1] == "ask", early[2][1]) end
 openKeep()
 run(30)
-AskClaudeCleanup.scripts.OnUpdate(AskClaudeCleanup, 1)
+SagestoneCleanup.scripts.OnUpdate(SagestoneCleanup, 1)
 local l = list()
 check("asks you to open an unread profession", l[4][1] == "ask" and has(l[4][2], "Open Blacksmithing"), l[4][2])
 fire("TRADE_SKILL_LIST_UPDATE")
@@ -378,11 +378,11 @@ if which == "prices" then
 		local function slot(item, n) return {reagents = {{itemID = item}}, quantityRequired = n, reagentType = 1} end
 		return {name = "Elixir", outputItemID = 20, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {slot(4, 2), slot(5, 3), slot(8925, 1)}}
 	end
-	AskClaudeCleanup:Hide()
+	SagestoneCleanup:Hide()
 	local row = CreateFrame("Button", nil, UIParent)
 	row.GetElementData = function() return {recipeInfo = {recipeID = 902}} end
 	GetMouseFoci = function() return {row} end
-	AskClaude_AskHovered()
+	Sagestone_AskHovered()
 	for _, f in ipairs(all) do if f.kind == "EditBox" and f.template == "InputBoxTemplate" then f:SetText("20") end end
 	local words = {}
 	for _, f in ipairs(all) do if f.kind == "fs" and f:IsVisible() then words[#words + 1] = f.text end end
@@ -390,8 +390,8 @@ if which == "prices" then
 	check("what crafting costs", has(words, "Missing materials: about 41g, plus what vendors sell. Buying all 20 finished: about 400g. Crafting is cheaper."), words)
 	check("and how old that is", has(words, "Prices from Auctionator, the oldest seen 3 days ago."), words)
 	check("what each material costs", has(words, "7 from your bank; about 39g to buy"), words)
-	AskClaudeFrame:Hide()
-	AskClaude_CleanUp()
+	SagestoneFrame:Hide()
+	Sagestone_CleanUp()
 	l = list()
 end
 local expected = {
@@ -446,8 +446,8 @@ do
 end
 
 window:Hide()
-AskClaudeCleanup.scripts.OnUpdate(AskClaudeCleanup, 1)
-check("it closes with the bags, borders too", not AskClaudeCleanup:IsShown() and marked() == 0, "")
-SlashCmdList.ASKCLAUDE("clean")
-check("/sagestone clean works without a bag window", AskClaudeCleanup:IsShown(), "")
+SagestoneCleanup.scripts.OnUpdate(SagestoneCleanup, 1)
+check("it closes with the bags, borders too", not SagestoneCleanup:IsShown() and marked() == 0, "")
+SlashCmdList.SAGESTONE("clean")
+check("/sagestone clean works without a bag window", SagestoneCleanup:IsShown(), "")
 os.exit(failures == 0 and 0 or 1)

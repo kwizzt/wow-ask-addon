@@ -1,6 +1,6 @@
 SAGESTONE - for Windows
 
-Run AskClaudeSetup.exe. Sagestone opens, puts the addon into WoW and helps you
+Run SagestoneSetup.exe. Sagestone opens, puts the addon into WoW and helps you
 get Claude Code and sign in. Then start WoW and set your key under
 Options > Keybindings > Sagestone. The app waits by the clock: click its icon
 for settings and updates.
@@ -11,7 +11,7 @@ Windows" is there too, and in the settings.
 
 Pause it in the settings, or quit it, before copying anything private.
 
-ADDON ONLY: copy addon\AskClaude into
+ADDON ONLY: copy addon\Sagestone into
 World of Warcraft\_forever_\Interface\AddOns\ and paste the copied block into
 any Claude chat yourself.
 

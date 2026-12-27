@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FLAVOR: &str = "_forever_";
-/// The folder keeps the name it had first, or WoW would forget its settings and your key.
 const ADDON: [(&str, &[u8]); 4] = [
-    ("AskClaude.toc", include_bytes!("../../addon/AskClaude/AskClaude.toc")),
-    ("AskClaude.lua", include_bytes!("../../addon/AskClaude/AskClaude.lua")),
-    ("Bindings.xml", include_bytes!("../../addon/AskClaude/Bindings.xml")),
-    ("icon.tga", include_bytes!("../../addon/AskClaude/icon.tga")),
+    ("Sagestone.toc", include_bytes!("../../addon/Sagestone/Sagestone.toc")),
+    ("Sagestone.lua", include_bytes!("../../addon/Sagestone/Sagestone.lua")),
+    ("Bindings.xml", include_bytes!("../../addon/Sagestone/Bindings.xml")),
+    ("icon.tga", include_bytes!("../../addon/Sagestone/icon.tga")),
 ];
+
+/// What the addon's folder held while it was called Ask Claude.
+const OLD_ADDON: [&str; 4] = ["AskClaude.toc", "AskClaude.lua", "Bindings.xml", "icon.tga"];
 
 /// Accepts the WoW folder, the _forever_ folder, or anything inside it.
 pub fn forever_folder(path: &Path) -> Option<PathBuf> {
@@ -52,9 +54,39 @@ pub struct Addon {
     pub then: &'static str,
 }
 
+/// Takes away the addon under its old name. False if it is still there, where WoW would load both.
+fn remove_old_addon(forever: &Path) -> bool {
+    let folder = forever.join("Interface").join("AddOns").join("AskClaude");
+    for name in OLD_ADDON {
+        let _ = std::fs::remove_file(folder.join(name));
+    }
+    let _ = std::fs::remove_dir(&folder); // only succeeds if nothing else is in it
+    !folder.join(OLD_ADDON[0]).exists()
+}
+
+/// WoW keeps an addon's settings under its name, in one file for each account. Those move to the new name.
+fn move_saved(forever: &Path) {
+    const OLD: &[u8] = b"AskClaudeDB = ";
+    let changed = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    for account in std::fs::read_dir(forever.join("WTF").join("Account")).into_iter().flatten().flatten() {
+        let saved = account.path().join("SavedVariables");
+        let (from, to) = (saved.join("AskClaude.lua"), saved.join("Sagestone.lua"));
+        // A game that was open during the update writes the old file once more when it closes.
+        if from.is_file() && changed(&from) >= changed(&to) {
+            let Ok(data) = std::fs::read(&from) else { continue };
+            let Some(at) = data.windows(OLD.len()).position(|part| part == OLD) else { continue };
+            if std::fs::write(&to, [&data[..at], b"SagestoneDB = ", &data[at + OLD.len()..]].concat()).is_err() {
+                continue;
+            }
+        }
+        let _ = std::fs::remove_file(from);
+        let _ = std::fs::remove_file(saved.join("AskClaude.lua.bak"));
+    }
+}
+
 /// Copies the addon in if it is missing or from another version.
 fn install_into(forever: &Path) -> Addon {
-    let folder = forever.join("Interface").join("AddOns").join("AskClaude");
+    let folder = forever.join("Interface").join("AddOns").join("Sagestone");
     let new = !folder.join(ADDON[0].0).is_file();
     let mut changed = false;
     let mut write = || -> std::io::Result<()> {
@@ -68,7 +100,13 @@ fn install_into(forever: &Path) -> Addon {
         }
         Ok(())
     };
-    let problem = write().err().map(|e| format!("The addon couldn't be copied: {e}")).unwrap_or_default();
+    let mut problem = write().err().map(|e| format!("The addon couldn't be copied: {e}")).unwrap_or_default();
+    if problem.is_empty() {
+        move_saved(forever);
+        if !remove_old_addon(forever) {
+            problem = r"The addon's older copy couldn't be removed. Delete Interface\AddOns\AskClaude.".into();
+        }
+    }
     Addon {
         installed: problem.is_empty(),
         folder: folder.to_string_lossy().into_owned(),
@@ -98,11 +136,12 @@ pub fn addon(chosen: Option<&Path>) -> Addon {
 pub fn remove() {
     win::start_with_windows(None);
     if let Some(forever) = remembered() {
-        let folder = forever.join("Interface").join("AddOns").join("AskClaude");
+        let folder = forever.join("Interface").join("AddOns").join("Sagestone");
         for (name, _) in ADDON {
             let _ = std::fs::remove_file(folder.join(name));
         }
         let _ = std::fs::remove_dir(folder); // only succeeds if nothing else is in it
+        remove_old_addon(&forever);
     }
 }
 
@@ -120,6 +159,7 @@ pub fn tidy(folder: PathBuf) {
                 path.exists()
             });
             if left.count() == 0 {
+                let _ = std::fs::remove_dir(&folder); // only succeeds if nothing else is in it
                 return;
             }
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -197,7 +237,7 @@ mod tests {
 
     #[test]
     fn puts_the_addon_in_and_keeps_it_current() {
-        let base = std::env::temp_dir().join(format!("ask-claude-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("sagestone-test-{}", std::process::id()));
         let forever = base.join("World of Warcraft").join("_forever_");
         std::fs::create_dir_all(forever.join("Interface")).unwrap();
         assert_eq!(forever_folder(&base.join("World of Warcraft")), Some(forever.clone()));
@@ -206,10 +246,20 @@ mod tests {
         let first = install_into(&forever);
         assert!(first.installed && first.then == "restart", "{first:?}");
         assert_eq!(install_into(&forever).then, "");
-        let lua = forever.join("Interface/AddOns/AskClaude/AskClaude.lua");
+        let lua = forever.join("Interface/AddOns/Sagestone/Sagestone.lua");
         std::fs::write(&lua, "old").unwrap();
         assert_eq!(install_into(&forever).then, "reload");
         assert!(std::fs::read_to_string(lua).unwrap().contains("WOWASK"));
+
+        // From when it was called Ask Claude: the settings in WoW move along, and only one addon stays.
+        let (was, saved) = (forever.join("Interface/AddOns/AskClaude"), forever.join("WTF/Account/ME#1/SavedVariables"));
+        std::fs::create_dir_all(&was).unwrap();
+        std::fs::create_dir_all(&saved).unwrap();
+        std::fs::write(was.join("AskClaude.toc"), "x").unwrap();
+        std::fs::write(saved.join("AskClaude.lua"), "\r\nAskClaudeDB = {\r\n[\"storage\"] = true,\r\n}\r\n").unwrap();
+        assert!(install_into(&forever).installed && !was.exists() && !saved.join("AskClaude.lua").exists());
+        let now = std::fs::read_to_string(saved.join("Sagestone.lua")).unwrap();
+        assert_eq!(now, "\r\nSagestoneDB = {\r\n[\"storage\"] = true,\r\n}\r\n");
 
         let old = base.join("AskClaude");
         std::fs::create_dir_all(old.join("python").join("DLLs")).unwrap();

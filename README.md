@@ -22,7 +22,7 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 
 **Optional addons:** Questie for leftover quest item checks, and Baganator or Bagnon for your banks and your alts' bags. Auctionator or TradeSkillMaster for auction prices. If you have more than one, pick under **Options** in the question box.
 
-**Addon only:** download `AskClaude.zip` from [Releases](../../releases/latest), copy `addon\AskClaude` into `World of Warcraft\_forever_\Interface\AddOns\`, and paste the copied questions into any Claude chat.
+**Addon only:** download `SagestoneAddon.zip` from [Releases](../../releases/latest), copy the `Sagestone` folder in it into `World of Warcraft\_forever_\Interface\AddOns\`, and paste the copied questions into any Claude chat.
 
 ## Use it
 
@@ -51,6 +51,6 @@ Run **Actions > Release > Run workflow** and pick who gets it. **beta** publishe
 
 `app` is the Windows app (Rust, which paints its own windows), `addon` is the WoW addon, and `installer` builds and tests the setup. Run `installer/build.ps1` on Windows with Rust and Inno Setup.
 
-It was called Ask Claude until version 0.13. Its folders and files keep that name, so updates, settings and keys carry over. In a release, `AskClaudeSetup.exe` is the same file as `SagestoneSetup.exe`, for updating from older versions.
+It was called Ask Claude until version 0.13. Updating moves its folders, settings and keys to the new name. `AskClaudeSetup.exe` and `AskClaude.zip` in a release are only there because versions before 0.13 look for those names when they update.
 
 The themes use changed copies of free fonts: see [FONTS.txt](app/fonts/FONTS.txt).

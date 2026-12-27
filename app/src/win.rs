@@ -46,7 +46,7 @@ mod imp {
 
     const TEXT: u32 = 13; // CF_UNICODETEXT
     const MARK: &str = "[[WOWASK:v1:";
-    const MESSAGES: &str = "Ask Claude messages"; // the hidden window that hears from Windows
+    const MESSAGES: &str = "Sagestone messages"; // the hidden window that hears from Windows
     const OPEN: u32 = WM_APP + 1;
     const NEW_KEYS: u32 = WM_APP + 2;
     const QUIT: u32 = WM_APP + 3;
@@ -66,7 +66,7 @@ mod imp {
     /// False if the app is already running.
     pub fn only_one() -> bool {
         unsafe {
-            CreateMutexW(null(), 0, wide("AskClaudeOverlay").as_ptr());
+            CreateMutexW(null(), 0, wide("SagestoneOverlay").as_ptr());
             GetLastError() != ERROR_ALREADY_EXISTS
         }
     }
@@ -207,12 +207,12 @@ mod imp {
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
     pub fn starts_with_windows() -> bool {
-        registry(false, RUN, "Ask Claude").is_some() // the name it had first, so it stays one entry
+        registry(false, RUN, "Sagestone").is_some()
     }
 
     /// The command to run at sign-in, or None to stop.
     pub fn start_with_windows(command: Option<&str>) {
-        let (key, name) = (wide(RUN), wide("Ask Claude"));
+        let (key, name) = (wide(RUN), wide("Sagestone"));
         unsafe {
             match command {
                 Some(command) => {

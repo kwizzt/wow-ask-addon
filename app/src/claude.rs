@@ -106,7 +106,7 @@ pub fn ask(body: &str, history: &[(String, String)], model: &str, effort: &str, 
     }
     prompt.push_str(body);
 
-    let folder = std::env::temp_dir().join("ask-claude-empty");
+    let folder = std::env::temp_dir().join("sagestone-empty");
     let _ = std::fs::create_dir_all(&folder);
     let mut command = crate::setup::quiet(exe);
     command

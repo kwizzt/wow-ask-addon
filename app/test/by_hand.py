@@ -62,7 +62,7 @@ def clip():
 
 
 def saved():
-    with open(os.path.join(work, "AskClaude", "settings.json")) as f:
+    with open(os.path.join(work, "Sagestone", "settings.json")) as f:
         return json.load(f)
 
 
@@ -226,7 +226,7 @@ for words in ("Signed in, using your plan", "WoW addon", "Opus", "Medium", "Ctrl
 def at_startup():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
-            return winreg.QueryValueEx(key, "Ask Claude")[0]
+            return winreg.QueryValueEx(key, "Sagestone")[0]
     except OSError:
         return None
 

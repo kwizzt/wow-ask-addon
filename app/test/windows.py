@@ -192,8 +192,8 @@ wait("the shortcut hides it", lambda: not shown(), 3)
 wait("back to the game again", lambda: front("World of Warcraft"), 3)
 print("ok    shortcut")
 
-os.makedirs(os.path.join(work, "AskClaude"), exist_ok=True)
-with open(os.path.join(work, "AskClaude", "settings.json"), "w") as f:
+os.makedirs(os.path.join(work, "Sagestone"), exist_ok=True)
+with open(os.path.join(work, "Sagestone", "settings.json"), "w") as f:
     f.write('{"model": "haiku"}')
 copy(block(2, "Options: model=opus effort=high\nQuestion: Where should I level?\n\nCharacter: level 54 Human Paladin"))
 click(300, 600)
@@ -210,7 +210,7 @@ print("ok    hides by itself")
 
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "by_hand.py"), encoding="utf-8").read())
 
-names = "Get-Process | Where-Object { $_.ProcessName -eq 'ask-claude' }"
+names = "Get-Process | Where-Object { $_.ProcessName -eq 'Sagestone' }"
 out = subprocess.run(["powershell", "-NoProfile", "-Command", "$a = %s; $c = ($a | Measure-Object CPU -Sum).Sum; "
                       "Start-Sleep 10; $a = %s; 'memory {0:n0} MB ({2:n0} in use while hidden), idle CPU {1:n2}%% of one core' -f "
                       "(($a | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB), "

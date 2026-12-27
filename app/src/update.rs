@@ -64,13 +64,13 @@ fn fetch(url: &str, most: u32, to: &Path) -> Result<(), String> {
     let curl = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("curl.exe")).filter(|p| p.is_file());
     let done = quiet(curl.unwrap_or("curl".into()))
         .args(["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--max-time", "300"])
-        .args(["--user-agent", concat!("ask-claude/", env!("CARGO_PKG_VERSION")), "--max-filesize", &most.to_string(), "--output"])
+        .args(["--user-agent", concat!("sagestone/", env!("CARGO_PKG_VERSION")), "--max-filesize", &most.to_string(), "--output"])
         .arg(to).arg(url).output().map_err(|e| e.to_string())?;
     if done.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&done.stderr).trim().to_string()) }
 }
 
 fn folder() -> Result<PathBuf, String> {
-    let folder = std::env::temp_dir().join("ask-claude-update");
+    let folder = std::env::temp_dir().join("sagestone-update");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     Ok(folder)
 }
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn only_newer_and_only_ours() {
         let release = |tag: &str, url: &str, digest: Value| json!({"tag_name": tag, "body": "- New", "assets": [
-            {"name": "AskClaude.zip"}, {"name": FILE, "browser_download_url": url, "digest": digest}]});
+            {"name": "Other.zip"}, {"name": FILE, "browser_download_url": url, "digest": digest}]});
         let good = "https://github.com/kwizzt/wow-ask-addon/releases/download/v0.10.0/SagestoneSetup.exe";
         assert_eq!(read(&release("v0.10.0", good, json!("sha256:ab")), "0.9.0").unwrap().version, "0.10.0");
         assert_eq!(read(&release("v0.9.0", good, json!("sha256:ab")), "0.9.0"), None);

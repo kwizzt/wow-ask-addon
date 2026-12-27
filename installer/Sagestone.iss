@@ -1,5 +1,5 @@
 ; Built by installer/build.ps1. Installs for the current user, without administrator rights.
-; The app was called Ask Claude first. Its folder and files keep that name, so older versions update in place.
+; The app was called Ask Claude first. AppId stays, so this also updates and replaces those versions.
 [Setup]
 DisableWelcomePage=no
 AppId={{6E0B1D52-4A0C-4B0B-9C39-5B8C1F2C7A41}
@@ -7,7 +7,8 @@ AppName=Sagestone (unofficial)
 AppVersion={#Version}
 AppPublisher=kwizzt
 AppPublisherURL=https://github.com/kwizzt/wow-ask-addon
-DefaultDirName={localappdata}\AskClaude
+DefaultDirName={code:Place}
+UsePreviousAppDir=no
 DisableDirPage=no
 UsePreviousTasks=no
 DisableProgramGroupPage=yes
@@ -22,7 +23,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=..\app\icons\icon.ico
-UninstallDisplayIcon={app}\ask-claude.exe
+UninstallDisplayIcon={app}\Sagestone.exe
 UninstallDisplayName=Sagestone (unofficial)
 
 [Messages]
@@ -33,7 +34,7 @@ WelcomeLabel2=This installs Sagestone, which asks Claude your questions from Wor
 Name: "startup"; Description: "Start Sagestone with Windows"; Flags: unchecked
 
 [Files]
-Source: "..\app\target\release\ask-claude.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\app\target\release\sagestone.exe"; DestDir: "{app}"; DestName: "Sagestone.exe"; Flags: ignoreversion
 Source: "..\app\fonts\FONTS.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
@@ -41,17 +42,20 @@ Type: files; Name: "{autoprograms}\Ask Claude.lnk"
 Type: files; Name: "{autodesktop}\Ask Claude.lnk"
 
 [Icons]
-Name: "{autoprograms}\Sagestone"; Filename: "{app}\ask-claude.exe"
-Name: "{autodesktop}\Sagestone"; Filename: "{app}\ask-claude.exe"
+Name: "{autoprograms}\Sagestone"; Filename: "{app}\Sagestone.exe"
+Name: "{autodesktop}\Sagestone"; Filename: "{app}\Sagestone.exe"
 
 [Run]
-Filename: "{app}\ask-claude.exe"; Description: "Open Sagestone"; Flags: postinstall nowait skipifsilent
-Filename: "{app}\ask-claude.exe"; Parameters: "--hidden"; Flags: nowait; Check: Relaunch
+Filename: "{app}\Sagestone.exe"; Description: "Open Sagestone"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\Sagestone.exe"; Parameters: "--hidden"; Flags: nowait; Check: Relaunch
 
 [UninstallRun]
-Filename: "{app}\ask-claude.exe"; Parameters: "--remove"; RunOnceId: "RemoveAddon"
+Filename: "{app}\Sagestone.exe"; Parameters: "--remove"; RunOnceId: "RemoveAddon"
 
 [UninstallDelete]
+Type: files; Name: "{localappdata}\Sagestone\settings.json"
+Type: files; Name: "{localappdata}\Sagestone\wow-folder.txt"
+Type: dirifempty; Name: "{localappdata}\Sagestone"
 Type: files; Name: "{localappdata}\AskClaude\settings.json"
 Type: files; Name: "{localappdata}\AskClaude\wow-folder.txt"
 Type: filesandordirs; Name: "{localappdata}\io.github.kwizzt.askclaude"
@@ -61,15 +65,24 @@ Type: dirifempty; Name: "{app}"
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
-  RunName = 'Ask Claude'; // the app's own switch for this uses the same entry
+  RunName = 'Sagestone'; // the app's own switch for this uses the same entry
+  OldRunName = 'Ask Claude';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B1D52-4A0C-4B0B-9C39-5B8C1F2C7A41}_is1';
 var
   OldPlace: String; // where it was, if this setup moves it
   TaskShown: Boolean;
 
+// Where it is now, except that the folder with the old name is left for a new one.
+function Place(Param: String): String;
+begin
+  if not RegQueryStringValue(HKCU, UninstallKey, 'Inno Setup: App Path', Result) or (Result = '')
+    or (CompareText(RemoveBackslash(Result), ExpandConstant('{localappdata}\AskClaude')) = 0) then
+    Result := ExpandConstant('{localappdata}\Sagestone');
+end;
+
 function StartsWithWindows: Boolean;
 begin
-  Result := RegValueExists(HKCU, RunKey, RunName);
+  Result := RegValueExists(HKCU, RunKey, RunName) or RegValueExists(HKCU, RunKey, OldRunName);
 end;
 
 // Shows how it is set now, which may have been changed in the app since the last setup.
@@ -107,16 +120,22 @@ begin
   end;
 end;
 
-procedure RemoveOldPlace;
+// The program can stay in use for a moment after it was closed.
+procedure RemoveProgram(Path: String);
 var
   Tries: Integer;
 begin
-  OldPlace := AddBackslash(OldPlace);
-  // The program can stay in use for a moment after it was closed.
   for Tries := 1 to 20 do begin
-    if not FileExists(OldPlace + 'ask-claude.exe') or DeleteFile(OldPlace + 'ask-claude.exe') then break;
+    if not FileExists(Path) or DeleteFile(Path) then break;
     Sleep(250);
   end;
+end;
+
+procedure RemoveOldPlace;
+begin
+  OldPlace := AddBackslash(OldPlace);
+  RemoveProgram(OldPlace + 'Sagestone.exe');
+  RemoveProgram(OldPlace + 'ask-claude.exe');
   DeleteFile(OldPlace + 'FONTS.txt');
   DeleteFile(OldPlace + 'unins000.exe');
   DeleteFile(OldPlace + 'unins000.dat');
@@ -131,16 +150,19 @@ begin
   if Step = ssInstall then begin
     if not RegQueryStringValue(HKCU, UninstallKey, 'Inno Setup: App Path', OldPlace) then OldPlace := '';
     if CompareText(RemoveBackslash(OldPlace), RemoveBackslash(ExpandConstant('{app}'))) = 0 then OldPlace := '';
-    // Setup itself only closes a program whose files it replaces, and this one is in another folder.
-    if OldPlace <> '' then Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ask-claude.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    // Setup itself only closes a program whose files it replaces, not one with the old name or in another folder.
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ask-claude.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    if OldPlace <> '' then Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Sagestone.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
   if Step = ssPostInstall then begin
     if OldPlace <> '' then RemoveOldPlace;
+    RemoveProgram(ExpandConstant('{app}\ask-claude.exe'));
     // An update asks nothing, so it keeps what you chose.
     if WizardIsTaskSelected('startup') or (WizardSilent and StartsWithWindows) then
-      RegWriteStringValue(HKCU, RunKey, RunName, ExpandConstant('"{app}\ask-claude.exe" --hidden'))
+      RegWriteStringValue(HKCU, RunKey, RunName, ExpandConstant('"{app}\Sagestone.exe" --hidden'))
     else
       RegDeleteValue(HKCU, RunKey, RunName);
+    RegDeleteValue(HKCU, RunKey, OldRunName);
   end;
 end;
 

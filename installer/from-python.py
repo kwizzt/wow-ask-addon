@@ -10,8 +10,8 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 folder = os.path.join(os.environ["LOCALAPPDATA"], "AskClaude")
-app = os.path.join(folder, "ask-claude.exe")
-done = subprocess.run([os.path.join(here, "AskClaudeSetup.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+app = os.path.join(os.environ["LOCALAPPDATA"], "Sagestone", "Sagestone.exe")
+done = subprocess.run([os.path.join(here, "SagestoneSetup.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
 if done.returncode or not os.path.exists(app):
     sys.exit("The new version didn't install (code %s)." % done.returncode)
 with open(os.path.join(folder, "ask_claude.py"), "w", encoding="utf-8") as f:

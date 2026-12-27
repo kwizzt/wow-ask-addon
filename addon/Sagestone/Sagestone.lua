@@ -1,6 +1,7 @@
 -- Sagestone: builds a marked block of text for you to copy. The Sagestone app
 -- answers it over the game. It never touches the network or the clipboard itself.
 
+-- The two bindings keep the names they had first, which only WoW sees: it saves your keys under them.
 BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item, quest or recipe, or type"
 BINDING_NAME_ASKCLAUDE_OPEN = "Type a question"
 
@@ -53,8 +54,8 @@ local function try(fn, ...)
 end
 
 local function newID()
-	AskClaudeDB.count = ((AskClaudeDB.count or 0) + 1) % 1000
-	return string.format("%d%03d", time(), AskClaudeDB.count)
+	SagestoneDB.count = ((SagestoneDB.count or 0) + 1) % 1000
+	return string.format("%d%03d", time(), SagestoneDB.count)
 end
 
 local function wrap(id, body)
@@ -129,10 +130,10 @@ local PRICES = {
 
 -- Price in copper, days, and where it is from. Automatic asks each addon until one knows.
 function priceOf(id, link)
-	if AskClaudeDB.prices == "none" then return end
+	if SagestoneDB.prices == "none" then return end
 	local chosen
 	for _, source in ipairs(PRICES) do
-		if source.key == AskClaudeDB.prices and source.here() then chosen = source end
+		if source.key == SagestoneDB.prices and source.here() then chosen = source end
 	end
 	for _, source in ipairs(PRICES) do
 		if (not chosen or chosen == source) and source.here() then
@@ -168,13 +169,13 @@ function addPriceChoices(root)
 	local names = {}
 	for _, source in ipairs(PRICES) do if source.here() then names[#names + 1] = source.name end end
 	root:CreateRadio("Automatic: " .. (names[1] and table.concat(names, ", then ") or "none loaded"),
-		function() return AskClaudeDB.prices == nil end, function() AskClaudeDB.prices = nil end)
+		function() return SagestoneDB.prices == nil end, function() SagestoneDB.prices = nil end)
 	for _, source in ipairs(PRICES) do
 		local here = source.here() and true or false
-		root:CreateRadio(source.name .. (here and "" or " (not loaded)"), function() return AskClaudeDB.prices == source.key end,
-			function() AskClaudeDB.prices = source.key end):SetEnabled(here)
+		root:CreateRadio(source.name .. (here and "" or " (not loaded)"), function() return SagestoneDB.prices == source.key end,
+			function() SagestoneDB.prices = source.key end):SetEnabled(here)
 	end
-	root:CreateRadio("Don't use prices", function() return AskClaudeDB.prices == "none" end, function() AskClaudeDB.prices = "none" end)
+	root:CreateRadio("Don't use prices", function() return SagestoneDB.prices == "none" end, function() SagestoneDB.prices = "none" end)
 end
 end
 
@@ -214,7 +215,7 @@ end
 
 -- Reads every quest once, a few milliseconds per frame, so the game doesn't stutter.
 local function buildQuestIndex()
-	if GetLibQuestieDB then questDB = try(GetLibQuestieDB, 6, "AskClaude") else questDB = LibQuestieDB end
+	if GetLibQuestieDB then questDB = try(GetLibQuestieDB, 6, "Sagestone") else questDB = LibQuestieDB end
 	local ids = questDB and questDB.Quest and questDB.Item and try(questDB.Quest.GetAllIds)
 	if type(ids) ~= "table" then questDB = nil return end
 	local at = 1
@@ -403,7 +404,7 @@ end
 
 -- Whether to compare gear with a set. Until you choose, sets with only a few items are left out.
 local function isCompared(set)
-	local choice = AskClaudeDB.sets and AskClaudeDB.sets[set.name]
+	local choice = SagestoneDB.sets and SagestoneDB.sets[set.name]
 	if choice ~= nil then return choice end
 	local count = 0
 	for _ in pairs(set.items) do count = count + 1 end
@@ -656,7 +657,7 @@ local function bagSource()
 	local first
 	for _, source in ipairs(SOURCES) do
 		if source.here() then
-			if source.key == AskClaudeDB.bags then return source end
+			if source.key == SagestoneDB.bags then return source end
 			first = first or source
 		end
 	end
@@ -666,15 +667,15 @@ end
 -- The choice, for a menu of ours.
 function addBagChoices(root)
 	root:CreateTitle("Bags and banks from")
-	local chosen = AskClaudeDB.bags
-	AskClaudeDB.bags = nil
+	local chosen = SagestoneDB.bags
+	SagestoneDB.bags = nil
 	local automatic = bagSource().name
-	AskClaudeDB.bags = chosen
-	root:CreateRadio("Automatic: " .. automatic, function() return AskClaudeDB.bags == nil end, function() AskClaudeDB.bags = nil end)
+	SagestoneDB.bags = chosen
+	root:CreateRadio("Automatic: " .. automatic, function() return SagestoneDB.bags == nil end, function() SagestoneDB.bags = nil end)
 	for _, source in ipairs(SOURCES) do
 		local here = source.here()
-		root:CreateRadio(source.name .. (here and "" or " (not loaded)"), function() return AskClaudeDB.bags == source.key end,
-			function() AskClaudeDB.bags = source.key end):SetEnabled(here)
+		root:CreateRadio(source.name .. (here and "" or " (not loaded)"), function() return SagestoneDB.bags == source.key end,
+			function() SagestoneDB.bags = source.key end):SetEnabled(here)
 	end
 end
 
@@ -903,7 +904,7 @@ local function describeQuest(link, parts)
 	end
 	parts[#parts + 1] = table.concat(about, "\n")
 	-- With "Send bags and banks" on: where you have what it asks for.
-	if AskClaudeDB.storage and questDB then
+	if SagestoneDB.storage and questDB then
 		local objectives, count = field("Quest", id, "objectives"), 0
 		eachOf(type(objectives) == "table" and objectives[3], function(o)
 			local place = count < 8 and type(o) == "table" and type(o[1]) == "number" and whereIs(o[1])
@@ -973,7 +974,7 @@ local function buildBody(question, typed)
 			local target = link:match("|H(.-)|h")
 			if kind == "item" then
 				describeItem(target, parts)
-				local place = AskClaudeDB.storage and idOf(target) and whereIs(idOf(target))
+				local place = SagestoneDB.storage and idOf(target) and whereIs(idOf(target))
 				if place then parts[#parts + 1] = place end
 			elseif kind == "quest" then
 				describeQuest(target, parts)
@@ -983,7 +984,7 @@ local function buildBody(question, typed)
 		end
 	end
 	parts[#parts + 1] = character()
-	if AskClaudeDB.storage and typed then parts[#parts + 1] = storage() end
+	if SagestoneDB.storage and typed then parts[#parts + 1] = storage() end
 	return table.concat(parts, "\n")
 end
 
@@ -1399,9 +1400,9 @@ local function buildTyping()
 	local check = CreateFrame("CheckButton", nil, typing, "UICheckButtonTemplate")
 	check:SetSize(24, 24)
 	check:SetPoint("BOTTOMLEFT", 14, 13)
-	check:SetChecked(AskClaudeDB.storage and true or false)
+	check:SetChecked(SagestoneDB.storage and true or false)
 	check:SetScript("OnClick", function(self)
-		AskClaudeDB.storage = self:GetChecked() and true or false
+		SagestoneDB.storage = self:GetChecked() and true or false
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 	end)
 	local label = newText(typing, "GameFontNormalSmall")
@@ -1426,8 +1427,8 @@ local function buildTyping()
 		for _, set in ipairs(sets) do
 			root:CreateCheckbox(set.name, function() return isCompared(set) end, function()
 				local compared = isCompared(set)
-				AskClaudeDB.sets = AskClaudeDB.sets or {}
-				AskClaudeDB.sets[set.name] = not compared
+				SagestoneDB.sets = SagestoneDB.sets or {}
+				SagestoneDB.sets[set.name] = not compared
 			end)
 		end
 		if #sets > 0 then root:CreateDivider() end
@@ -1436,10 +1437,10 @@ local function buildTyping()
 		addPriceChoices(root)
 		root:CreateDivider()
 		root:CreateTitle("When hovering")
-		root:CreateCheckbox("Show tooltips for chat links", function() return not AskClaudeDB.noTips end,
-			function() AskClaudeDB.noTips = not AskClaudeDB.noTips or nil end)
-		root:CreateCheckbox("Show the Sagestone key", function() return not AskClaudeDB.noHint end,
-			function() AskClaudeDB.noHint = not AskClaudeDB.noHint or nil end)
+		root:CreateCheckbox("Show tooltips for chat links", function() return not SagestoneDB.noTips end,
+			function() SagestoneDB.noTips = not SagestoneDB.noTips or nil end)
+		root:CreateCheckbox("Show the Sagestone key", function() return not SagestoneDB.noHint end,
+			function() SagestoneDB.noHint = not SagestoneDB.noHint or nil end)
 	end)
 end
 
@@ -1582,10 +1583,10 @@ local function buildCrafting()
 end
 
 local function build()
-	frame = CreateFrame("Frame", "AskClaudeFrame", UIParent)
+	frame = CreateFrame("Frame", "SagestoneFrame", UIParent)
 	frame:Hide()
 	CreateFrame("Frame", nil, frame, "DialogBorderDarkTemplate"):SetAllPoints()
-	local spot = AskClaudeDB.spot
+	local spot = SagestoneDB.spot
 	if spot then
 		frame:SetPoint("TOP", UIParent, "BOTTOMLEFT", spot[1], spot[2])
 	else
@@ -1602,19 +1603,19 @@ local function build()
 		self:StopMovingOrSizing()
 		-- Remember the top middle, so both sizes of the box open in the same place.
 		local x, y = self:GetCenter(), self:GetTop()
-		AskClaudeDB.spot = {x, y}
+		SagestoneDB.spot = {x, y}
 		self:ClearAllPoints()
 		self:SetPoint("TOP", UIParent, "BOTTOMLEFT", x, y)
 	end)
 	frame:SetScript("OnShow", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_OPEN) end)
 	frame:SetScript("OnHide", function() PlaySound(SOUNDKIT.IG_QUEST_LOG_CLOSE) end)
-	tinsert(UISpecialFrames, "AskClaudeFrame")
+	tinsert(UISpecialFrames, "SagestoneFrame")
 	buildTyping()
 	buildCopying()
 	buildCrafting()
 end
 
-function AskClaude_Open()
+function Sagestone_Open()
 	if not frame then build() end
 	showTyping()
 end
@@ -1636,7 +1637,7 @@ local function fullLink(link, text)
 end
 
 local function addKeyHint(tooltip, words)
-	if AskClaudeDB.noHint then return end
+	if SagestoneDB.noHint then return end
 	local key = try(GetBindingKey, "ASKCLAUDE_HOVER")
 	if not usable(key) then return end
 	local name = try(GetBindingText, key)
@@ -1647,7 +1648,7 @@ end
 local function overChatLink(_, chat, link, text)
 	local full = fullLink(link, text)
 	chatLink = full and {link = full, frame = chat} or nil
-	if not full or AskClaudeDB.noTips then return end
+	if not full or SagestoneDB.noTips then return end
 	GameTooltip:SetOwner(chat, "ANCHOR_CURSOR_RIGHT")
 	if pcall(GameTooltip.SetHyperlink, GameTooltip, link) then
 		GameTooltip:Show()
@@ -1719,7 +1720,7 @@ local function openCraft(id)
 end
 
 local function overRecipe(_, row)
-	if AskClaudeDB.noHint then return end
+	if SagestoneDB.noHint then return end
 	-- The game only shows a tooltip here when the name is cut off.
 	if not GameTooltip:IsShown() then GameTooltip:SetOwner(row, "ANCHOR_RIGHT") end
 	addKeyHint(GameTooltip, "How many to buy?")
@@ -1742,11 +1743,11 @@ local function hoveredLink()
 end
 
 -- One key for everything: it asks about what the mouse is over, and anywhere else you can type.
-function AskClaude_AskHovered()
+function Sagestone_AskHovered()
 	local link, posted = hoveredLink()
 	local recipeID, exact = recipeUnderMouse()
 	if (exact or not link) and openCraft(recipeID) then return end
-	if not link then AskClaude_Open() return end
+	if not link then Sagestone_Open() return end
 	local kind, id = link:match("|H(%a+):(%d+)")
 	-- Recipes linked in chat are enchant links, whatever the profession.
 	if kind == "enchant" and openCraft(tonumber(id)) then return end
@@ -1777,10 +1778,10 @@ end
 
 function watchLinks()
 	if EventRegistry then
-		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkEnter", overChatLink, "AskClaude")
-		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkLeave", leftChatLink, "AskClaude")
-		EventRegistry:RegisterCallback("QuestMapLogTitleButton.OnEnter", function() addKeyHint(GameTooltip) end, "AskClaude")
-		EventRegistry:RegisterCallback("Professions.RecipeListOnEnter", overRecipe, "AskClaude")
+		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkEnter", overChatLink, "Sagestone")
+		EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkLeave", leftChatLink, "Sagestone")
+		EventRegistry:RegisterCallback("QuestMapLogTitleButton.OnEnter", function() addKeyHint(GameTooltip) end, "Sagestone")
+		EventRegistry:RegisterCallback("Professions.RecipeListOnEnter", overRecipe, "Sagestone")
 	end
 	if SetItemRef then
 		hooksecurefunc("SetItemRef", function(link, text) clickedLink = fullLink(link, text) or clickedLink end)
@@ -1814,12 +1815,12 @@ for _, id in ipairs({
 }) do TOOLS[id] = true end
 
 -- Which items your recipes use, learned whenever you open a profession window:
--- AskClaudeDB.recipes[character] = {name = ..., uses = {[item ID] = profession}, seen = {[profession] = true}}
+-- SagestoneDB.recipes[character] = {name = ..., uses = {[item ID] = profession}, seen = {[profession] = true}}
 local function myRecipes()
 	local key = myName() .. "-" .. tostring(try(GetRealmName) or "")
-	AskClaudeDB.recipes = AskClaudeDB.recipes or {}
-	AskClaudeDB.recipes[key] = AskClaudeDB.recipes[key] or {name = myName(), uses = {}, seen = {}}
-	return AskClaudeDB.recipes[key]
+	SagestoneDB.recipes = SagestoneDB.recipes or {}
+	SagestoneDB.recipes[key] = SagestoneDB.recipes[key] or {name = myName(), uses = {}, seen = {}}
+	return SagestoneDB.recipes[key]
 end
 
 local learning = 0
@@ -1905,7 +1906,7 @@ end
 local function judgeMaterial(item, now)
 	local mine = now.recipes.uses[item.id]
 	if mine then return "keep", "Your " .. mine .. " uses it" end
-	for _, other in pairs(AskClaudeDB.recipes) do
+	for _, other in pairs(SagestoneDB.recipes) do
 		if other ~= now.recipes and other.uses[item.id] then return "keep", plain(other.name) .. "'s " .. other.uses[item.id] .. " uses it" end
 	end
 	for name, crafts in pairs(now.professions) do
@@ -2044,12 +2045,12 @@ local function newBagButton(parent, size)
 	local button = CreateFrame("Button", nil, parent)
 	button:SetSize(size, size)
 	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	button:SetNormalTexture("Interface\\AddOns\\AskClaude\\icon")
+	button:SetNormalTexture("Interface\\AddOns\\Sagestone\\icon")
 	button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 	button:SetScript("OnEnter", overButton)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	button:SetScript("OnClick", function(self, which)
-		if which ~= "RightButton" then AskClaude_CleanUp() return end
+		if which ~= "RightButton" then Sagestone_CleanUp() return end
 		if MenuUtil then MenuUtil.CreateContextMenu(self, function(_, root)
 			addBagChoices(root)
 			root:CreateDivider()
@@ -2118,7 +2119,7 @@ local function addToBaganator()
 	for _, details in ipairs(try(skins.GetAllFrames) or {}) do found(details) end
 	try(skins.RegisterListener, found)
 	local events = Baganator.CallbackRegistry
-	if events and events.RegisterCallback then pcall(events.RegisterCallback, events, "ViewComplete", placeAll, "AskClaude") end
+	if events and events.RegisterCallback then pcall(events.RegisterCallback, events, "ViewComplete", placeAll, "Sagestone") end
 end
 
 -- Bagnon builds its row from a list of functions, each returning a button or nothing.
@@ -2329,7 +2330,7 @@ local function askUnsure()
 end
 
 local function buildPanel()
-	panel = CreateFrame("Frame", "AskClaudeCleanup", UIParent)
+	panel = CreateFrame("Frame", "SagestoneCleanup", UIParent)
 	panel:Hide()
 	panel:SetSize(WIDTH, TALLEST)
 	panel:SetFrameStrata("HIGH")
@@ -2337,7 +2338,7 @@ local function buildPanel()
 	panel:SetClampedToScreen(true)
 	panel:EnableMouse(true)
 	CreateFrame("Frame", nil, panel, "DialogBorderDarkTemplate"):SetAllPoints()
-	tinsert(UISpecialFrames, "AskClaudeCleanup")
+	tinsert(UISpecialFrames, "SagestoneCleanup")
 	local title = newText(panel, "GameFontNormalMed2", GOLD)
 	title:SetPoint("TOPLEFT", 18, -16)
 	title:SetText("Clean up bags")
@@ -2375,7 +2376,7 @@ local function buildPanel()
 	end)
 end
 
-function AskClaude_CleanUp()
+function Sagestone_CleanUp()
 	if panel and panel:IsShown() then panel:Hide() return end
 	if InCombatLockdown() then complain("Sagestone can't be used in combat.") return end
 	if not panel then buildPanel() end
@@ -2416,11 +2417,11 @@ end
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, _, name)
-	if name ~= "AskClaude" then return end
+	if name ~= "Sagestone" then return end
 	self:UnregisterEvent("ADDON_LOADED")
-	AskClaudeDB = AskClaudeDB or {}
-	AskClaudeDB.model, AskClaudeDB.effort, AskClaudeDB.picked = nil, nil, nil -- chosen in the app since 0.11.0
-	AskClaudeDB.pos, AskClaudeDB.screen = nil, nil -- from older versions
+	SagestoneDB = SagestoneDB or {}
+	SagestoneDB.model, SagestoneDB.effort, SagestoneDB.picked = nil, nil, nil -- chosen in the app since 0.11.0
+	SagestoneDB.pos, SagestoneDB.screen = nil, nil -- from older versions
 	-- Give Questie time to finish its own startup first.
 	C_Timer.After(15, buildQuestIndex)
 	C_Timer.After(20, loadBagnonNames)
@@ -2437,12 +2438,11 @@ loader:SetScript("OnEvent", function(self, _, name)
 	end
 end)
 
-SLASH_ASKCLAUDE1 = "/sagestone"
-SLASH_ASKCLAUDE2 = "/claude"
-SLASH_ASKCLAUDE3 = "/askclaude"
-SlashCmdList.ASKCLAUDE = function(msg)
+SLASH_SAGESTONE1 = "/sagestone"
+SLASH_SAGESTONE2 = "/claude"
+SlashCmdList.SAGESTONE = function(msg)
 	msg = trim(msg or ""):lower()
-	if msg == "hover" then AskClaude_AskHovered()
-	elseif msg == "clean" or msg == "cleanup" then AskClaude_CleanUp()
-	else AskClaude_Open() end
+	if msg == "hover" then Sagestone_AskHovered()
+	elseif msg == "clean" or msg == "cleanup" then Sagestone_CleanUp()
+	else Sagestone_Open() end
 end

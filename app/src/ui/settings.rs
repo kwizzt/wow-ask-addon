@@ -811,7 +811,7 @@ mod tests {
     fn everything_fits_in_every_theme() {
         for theme in &THEMES {
             let mut s = new(|s| (s.theme, s.moved, s.update) = (theme.key, true, Some(pretend_update("1.3.0", "- Something new"))));
-            s.now.place = format!("C:\\Users\\{}\\AppData\\Local\\AskClaude", "averylongname".repeat(5)); // one word, longer than a line
+            s.now.place = format!("C:\\Users\\{}\\AppData\\Local\\Sagestone", "averylongname".repeat(5)); // one word, longer than a line
             s.claude(0.0, "missing", "");
             for size in [SIZE, LEAST] {
                 s.resize(0.0, size);

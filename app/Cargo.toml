@@ -1,16 +1,16 @@
 [package]
-name = "ask-claude"
+name = "sagestone"
 version = "0.17.0"
 edition = "2021"
 description = "Sagestone: ask Claude about WoW Forever, over the game (unofficial)"
 build = "build.rs"
 
 [lib]
-name = "ask_claude"
+name = "sagestone"
 path = "src/lib.rs"
 
 [[bin]]
-name = "ask-claude"
+name = "sagestone"
 path = "src/main.rs"
 
 [build-dependencies]
