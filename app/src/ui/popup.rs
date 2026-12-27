@@ -1603,7 +1603,7 @@ mod tests {
         t.key(Key::Back, NONE);
         t.click(Id::Send);
         assert_eq!(t.out(), []); // nothing to send
-        let send = |t: &Test| (t.p.node(Id::Send).unwrap().1, t.p.dimmed.target());
+        let send = |t: &Test| (!t.p.nodes.iter().find(|n| n.id == Id::Send).unwrap().off, t.p.dimmed.target());
         assert_eq!(send(&t), (false, 0.5));
         t.send(Input::Typed("  ".into()));
         assert_eq!(send(&t), (false, 0.5)); // spaces are nothing

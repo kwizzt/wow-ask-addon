@@ -888,7 +888,7 @@ mod tests {
         let (mut pixels, mut shadows) = (vec![0u32; w * h], Vec::new());
         s.paint(&mut Canvas::new(&mut pixels, w as i32, h as i32, 1.0, &mut shadows), 0.0);
         let area = area.grow(-6.0); // without its edge
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::<u32>::new();
         for y in area.y as usize..area.bottom() as usize {
             seen.extend(&pixels[y * w + area.x as usize..y * w + area.right() as usize]);
         }
