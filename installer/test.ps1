@@ -56,7 +56,7 @@ Check 'the shortcut with the old name is gone' (-not (Test-Path ($desktop -repla
 Stop-Process -Name Sagestone -Force
 Start-Sleep 2
 New-Item -ItemType Directory -Force $first, $saved | Out-Null
-Move-Item "$app\settings.json" $first
+Move-Item "$app\settings.json", "$app\wow-folder.txt" $first
 Remove-Item $app, $addon -Recurse -Force
 "`r`nAskClaudeDB = {`r`n[`"storage`"] = true,`r`n}`r`n" | Set-Content "$saved\AskClaude.lua" -Encoding ascii -NoNewline
 Invoke-WebRequest 'https://github.com/kwizzt/wow-ask-addon/releases/download/v0.9.0/AskClaudeSetup.exe' -OutFile dist\web.exe
@@ -64,7 +64,7 @@ Setup 'dist\web.exe' "/DIR=$first /RELAUNCH=1"
 $web = "$env:LOCALAPPDATA\io.github.kwizzt.askclaude"
 Wait-For '0.9.0 runs' { (Get-Process ask-claude -ErrorAction SilentlyContinue) -and (Test-Path $web) }
 Start-Sleep 6
-Check '0.9.0 has the old addon' (Test-Path "$addons\AskClaude\AskClaude.toc")
+Wait-For '0.9.0 has the old addon' { Test-Path "$addons\AskClaude\AskClaude.toc" }
 Set-ItemProperty $run 'Ask Claude' "`"$first\ask-claude.exe`" --hidden"
 Setup 'dist\AskClaudeSetup.exe' '/RELAUNCH=1'
 Wait-For 'it is updated from 0.9.0 and opens' { (Running) -and (Get-Item $exe).Length -lt 3MB }
