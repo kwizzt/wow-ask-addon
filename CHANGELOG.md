@@ -1,5 +1,10 @@
 # Changes
 
+## 0.16.0
+
+- The installer lets you pick the folder. To move Sagestone, run the installer again and pick another one: your settings, your key and the addon stay as they are, and updates stay in that folder.
+- The installer can set Sagestone to start with Windows. The same switch in the settings is now near the top.
+
 ## 0.15.0
 
 - Hover over a recipe in your profession window, press your key and type how many you're making. The box shows for each material how many you need, how many you can use from your bags and bank, and how many to buy.

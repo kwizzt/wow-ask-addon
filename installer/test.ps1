@@ -68,6 +68,28 @@ Start-Sleep 5
 Stop-Process -Name ask-claude -Force
 Start-Sleep 2
 
+# Moved to another folder while it is running, and set to start with Windows.
+function Startup { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Ask Claude' }
+Check 'it does not start with Windows by itself' (-not (Startup))
+Start-Process $exe '--hidden'
+Start-Sleep 5
+$old = $app
+$app = 'C:\My Apps\Sagestone'
+$exe = "$app\ask-claude.exe"
+Setup 'dist\SagestoneSetup.exe' "/DIR=`"$app`" /TASKS=startup /RELAUNCH=1"
+Wait-For 'it runs from the new folder' { @(Get-Process ask-claude -ErrorAction SilentlyContinue | Where-Object Path -eq $exe).Count -eq 1 }
+Check 'the old folder has no program left' (-not ((Test-Path "$old\ask-claude.exe") -or (Test-Path "$old\unins000.exe")))
+Check 'settings survive the move' ((Get-Content "$old\settings.json" -Raw) -match 'opus')
+Check 'the shortcut follows' ((New-Object -ComObject WScript.Shell).CreateShortcut($desktop).TargetPath -eq $exe)
+Check 'it starts with Windows from there' ((Startup) -eq "`"$exe`" --hidden")
+Setup 'dist\SagestoneSetup.exe' '/RELAUNCH=1'
+Check 'an update stays in that folder' ((Test-Path $exe) -and -not (Test-Path "$old\ask-claude.exe"))
+Check 'an update keeps starting with Windows' ((Startup) -eq "`"$exe`" --hidden")
+Wait-For 'it opens again there' { Running }
+Start-Sleep 5
+Stop-Process -Name ask-claude -Force
+Start-Sleep 2
+
 python -m pip install -q uiautomation pillow
 python app\test\windows.py $exe
 Check 'app checks' ($LASTEXITCODE -eq 0)
@@ -80,3 +102,5 @@ $p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -PassThru
 Wait-For 'addon removed' { -not (Test-Path $addon) }
 Wait-For 'shortcut removed' { -not (Test-Path $desktop) }
 Wait-For 'app removed' { -not (Test-Path $exe) }
+Check 'settings removed' (-not (Test-Path "$old\settings.json"))
+Check 'no longer starts with Windows' (-not (Startup))

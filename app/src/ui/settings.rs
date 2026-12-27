@@ -368,6 +368,12 @@ impl Settings {
         y += 12.0;
 
         let (at, top) = (self.items.len(), y);
+        y += self.switch(rect(x, y, wide, 0.0), true, "Start with Windows", "Waits by the clock until you ask something", Id::Startup, s.startup);
+        y += self.switch(rect(x, y, wide, 0.0), false, "Pause", "Stops reading what you copy", Id::Paused, s.paused);
+        self.card(at, rect(x, top, wide, y - top), false);
+        y += 12.0;
+
+        let (at, top) = (self.items.len(), y);
         y += self.samples(rect(x, y, wide, 0.0));
         self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
@@ -395,12 +401,6 @@ impl Settings {
             actions.insert(0, button(Id::Spot, "Reset place", Look::Plain));
         }
         y += self.worded(rect(x, y, wide, 0.0), false, None, "Popup", Id::Label(1), "Drag its top edge to move it", false, &actions);
-        self.card(at, rect(x, top, wide, y - top), false);
-        y += 12.0;
-
-        let (at, top) = (self.items.len(), y);
-        y += self.switch(rect(x, y, wide, 0.0), true, "Pause", "Stops reading what you copy", Id::Paused, s.paused);
-        y += self.switch(rect(x, y, wide, 0.0), false, "Start with Windows", "Waits by the clock until you ask something", Id::Startup, s.startup);
         self.card(at, rect(x, top, wide, y - top), false);
         y += 12.0;
 
@@ -839,8 +839,8 @@ mod tests {
             assert!(b.y >= 0.0 && b.bottom() <= 430.0, "{id:?} was scrolled into view");
             order.push(id);
         }
-        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Paused, Id::Startup, Id::Check]);
-        for _ in 0..2 {
+        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Check]);
+        for _ in 0..6 {
             s.input(0.0, Input::Key(Key::Tab, Held { shift: true, ..NONE }));
         }
         s.input(0.0, Input::Key(Key::Space, NONE));

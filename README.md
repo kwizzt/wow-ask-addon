@@ -10,7 +10,7 @@ An unofficial World of Warcraft: Forever addon for asking Claude about items, qu
 
 ## Set up (Windows)
 
-1. Close World of Warcraft, then download and run [SagestoneSetup.exe](https://github.com/kwizzt/wow-ask-addon/releases/latest/download/SagestoneSetup.exe).
+1. Close World of Warcraft, then download and run [SagestoneSetup.exe](https://github.com/kwizzt/wow-ask-addon/releases/latest/download/SagestoneSetup.exe). You can pick the folder, and whether it starts with Windows. To move it later, run the installer again.
 2. **Sagestone** opens. It puts the addon into WoW by itself. If it asks, press **Install** to get Claude Code, then **Sign in**. You need a Claude plan that includes Claude Code.
 3. Start WoW in windowed or windowed fullscreen, and set your key under **Options > Keybindings > Sagestone**.
 
