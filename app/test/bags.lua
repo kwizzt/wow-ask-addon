@@ -234,7 +234,17 @@ if not which then
 		print("-- " .. w)
 		if os.execute("lua5.1 " .. arg[0] .. " " .. w) ~= 0 then failures = failures + 1 end
 	end
-	os.exit(failures == 0 and 0 or 1)
+	
+-- Keys from before the addon was renamed.
+local binds, saves = {["CTRL-X"] = "ASKCLAUDE_HOVER", ["ALT-Q"] = "ASKCLAUDE_OPEN", ["ALT-W"] = "SAGESTONE_OPEN"}, 0
+function GetBindingKey(what) for key, name in pairs(binds) do if name == what then return key end end end
+function SetBinding(key, what) binds[key] = what return true end
+function GetCurrentBindingSet() return 1 end
+function SaveBindings() saves = saves + 1 end
+for _, l in ipairs(first) do l[2]() end
+check("an old key is moved", binds["CTRL-X"] == "SAGESTONE_HOVER" and saves == 1, saves)
+check("a key you set since stays", binds["ALT-W"] == "SAGESTONE_OPEN" and binds["ALT-Q"] == "ASKCLAUDE_OPEN", "")
+os.exit(failures == 0 and 0 or 1)
 end
 
 local AH = {[4] = 500, [5] = 30000, [8] = 105, [11] = 9000, [20] = 200000, [19] = 1}
@@ -254,6 +264,8 @@ if which == "baganator" or which == "both" then loadBaganator() end
 if which == "bagnon" or which == "both" then loadBagnon() end
 dofile((arg[0]:gsub("app/test/bags%.lua$", "")) .. "addon/Sagestone/Sagestone.lua")
 for _, f in ipairs(all) do if f.events.ADDON_LOADED then f.scripts.OnEvent(f, "ADDON_LOADED", "Sagestone") end end
+local first = {}
+for _, l in ipairs(later) do if l[1] == now + 3 then first[1] = l end end
 local function fire(event) for _, f in ipairs(all) do if f.events[event] then f.scripts.OnEvent(f, event) end end end
 
 -- What a question would carry: the storage text is what Claude gets.
@@ -415,7 +427,7 @@ if window ~= ContainerFrameCombinedBags then
 	check("pointing at a row dims the others", select(2, marked()) < 1, select(2, marked()))
 end
 
-for _, f in ipairs(all) do if f.kind == "Button" and type(f.text) == "string" and f.text:find("^Ask Claude about") and f:IsVisible() then f.scripts.OnClick(f) end end
+for _, f in ipairs(all) do if f.kind == "Button" and type(f.text) == "string" and f.text:find("^Ask Sagestone about") and f:IsVisible() then f.scripts.OnClick(f) end end
 for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("What should I do with these 3 items from my bags?", 1, true) then copied = f.text end end
 check("asks about every unclear item", has(copied, "Close Helm") and has(copied, "Odd Trinket") and has(copied, "Unknown Orb") and not has(copied, "ID 1,"), copied)
 check("and sends finished quests for the unknown one", has(copied, "every quest I have completed: 501"), copied)
@@ -449,5 +461,15 @@ window:Hide()
 SagestoneCleanup.scripts.OnUpdate(SagestoneCleanup, 1)
 check("it closes with the bags, borders too", not SagestoneCleanup:IsShown() and marked() == 0, "")
 SlashCmdList.SAGESTONE("clean")
-check("/sagestone clean works without a bag window", SagestoneCleanup:IsShown(), "")
+check("/ss clean works without a bag window", SagestoneCleanup:IsShown(), "")
+
+-- Keys from before the addon was renamed.
+local binds, saves = {["CTRL-X"] = "ASKCLAUDE_HOVER", ["ALT-Q"] = "ASKCLAUDE_OPEN", ["ALT-W"] = "SAGESTONE_OPEN"}, 0
+function GetBindingKey(what) for key, name in pairs(binds) do if name == what then return key end end end
+function SetBinding(key, what) binds[key] = what return true end
+function GetCurrentBindingSet() return 1 end
+function SaveBindings() saves = saves + 1 end
+for _, l in ipairs(first) do l[2]() end
+check("an old key is moved", binds["CTRL-X"] == "SAGESTONE_HOVER" and saves == 1, saves)
+check("a key you set since stays", binds["ALT-W"] == "SAGESTONE_OPEN" and binds["ALT-Q"] == "ASKCLAUDE_OPEN", "")
 os.exit(failures == 0 and 0 or 1)

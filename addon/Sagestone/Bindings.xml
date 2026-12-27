@@ -1,8 +1,8 @@
 <Bindings>
-	<Binding name="ASKCLAUDE_HOVER" category="Sagestone">
+	<Binding name="SAGESTONE_HOVER" category="Sagestone">
 		Sagestone_AskHovered()
 	</Binding>
-	<Binding name="ASKCLAUDE_OPEN" category="Sagestone">
+	<Binding name="SAGESTONE_OPEN" category="Sagestone">
 		Sagestone_Open()
 	</Binding>
 </Bindings>

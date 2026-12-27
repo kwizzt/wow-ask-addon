@@ -82,26 +82,6 @@ mod imp {
         }
     }
 
-    /// The Python version answers the same questions, so only one of the two may run.
-    pub fn old_app_running() -> bool {
-        unsafe extern "system" fn look(window: HWND, found: LPARAM) -> i32 {
-            let name = title(window);
-            if IsWindowVisible(window) != 0 && name.strip_prefix("Ask Claude 0.").is_some() {
-                *(found as *mut bool) = true;
-                return 0;
-            }
-            1
-        }
-        let mut found = false;
-        unsafe { EnumWindows(Some(look), &mut found as *mut bool as LPARAM) };
-        found
-    }
-
-    pub fn retry(text: &str) -> bool {
-        let kind = MB_RETRYCANCEL | MB_ICONINFORMATION | MB_SETFOREGROUND;
-        unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Sagestone").as_ptr(), kind) == IDRETRY }
-    }
-
     /// Reads the clipboard only as far as the marker, and the rest only if the marker is there.
     fn marked_text(window: HWND, private: &[u32]) -> Option<String> {
         unsafe {
@@ -310,9 +290,7 @@ mod imp {
     //! Lets the rest be compiled and tested on other systems.
     use super::{Area, Handle, Signal};
     pub fn only_one() -> bool { true }
-    pub fn old_app_running() -> bool { false }
     pub fn tell_running(_: bool) {}
-    pub fn retry(_: &str) -> bool { false }
     pub fn set_keys(_: (u32, u32)) {}
     pub fn registry(_: bool, _: &str, _: &str) -> Option<String> { None }
     pub fn starts_with_windows() -> bool { false }

@@ -1,5 +1,4 @@
-# On a clean Windows machine: installs the last Python version, updates it to this one the way that
-# app does, uses it with a stand-in game, updates again, and removes it.
+# On a clean Windows machine: installs a version from before the app was renamed, updates it to this one, uses it with a stand-in game, updates again, and removes it.
 $ErrorActionPreference = 'Stop'
 function Check($name, $ok) { if ($ok) { "ok    $name" } else { throw "FAILED: $name" } }
 function Wait-For($name, [scriptblock]$test, $seconds = 60) {
@@ -24,56 +23,23 @@ $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Sagestone.lnk'
 function Running { @(Get-Process Sagestone -ErrorAction SilentlyContinue).Count -gt 0 }
 function Current { -not (Test-Path "$addons\AskClaude") -and (Test-Path "$addon\Sagestone.toc") -and ((Get-Content "$addon\Sagestone.toc" -Raw) -match "## Version: $([regex]::Escape($version))") }
 
-# From the Python version, pressing Install there.
-Invoke-WebRequest 'https://github.com/kwizzt/wow-ask-addon/releases/download/v0.8.0/AskClaudeSetup.exe' -OutFile dist\old.exe
-Setup 'dist\old.exe'
-Check 'the older app is there' ((Test-Path "$first\ask_claude.py") -and (Test-Path "$first\python\python.exe") -and -not (Current))
-'{"model": "opus", "effort": "low", "theme": "Dark", "keys": [6, 32]}' | Set-Content "$first\settings.json" -Encoding ascii
-@'
-import os, subprocess, sys
-folder = os.path.join(os.environ["LOCALAPPDATA"], "AskClaude")
-sys.path.insert(0, folder)
-import ask_claude as a
-def fetch(url, limit):
-    data = open(r"dist\AskClaude.zip", "rb").read()
-    assert len(data) <= limit
-    return data
-a.fetch = fetch
-a.install_update({"url": "", "digest": None})
-subprocess.Popen([sys.executable, os.path.join(folder, "ask_claude.py")])
-'@ | Set-Content dist\press-install.py -Encoding ascii
-& "$first\python\python.exe" dist\press-install.py
-Check 'the older app installs the new one' ($LASTEXITCODE -eq 0)
-Wait-For 'the new app opens' { Running }
-Wait-For 'the older files are gone' { -not (Test-Path $first) }
-Wait-For 'the addon is updated' { Current }
-Check 'settings are kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut($desktop)
-Check 'the shortcut opens the new app' ($link.TargetPath -eq $exe)
-Check 'the shortcut with the old name is gone' (-not (Test-Path ($desktop -replace 'Sagestone', 'Ask Claude')))
-
-# From the last released version with a web engine, while that is running. It still has the old name everywhere.
-Stop-Process -Name Sagestone -Force
-Start-Sleep 2
+# From the last released version from before it was renamed, while that is running.
 New-Item -ItemType Directory -Force $first, $saved | Out-Null
-Move-Item "$app\settings.json", "$app\wow-folder.txt" $first
-Remove-Item $app, $addon -Recurse -Force
+'{"model": "opus", "effort": "low", "theme": "forge", "keys": [6, 32]}' | Set-Content "$first\settings.json" -Encoding ascii
 "`r`nAskClaudeDB = {`r`n[`"storage`"] = true,`r`n}`r`n" | Set-Content "$saved\AskClaude.lua" -Encoding ascii -NoNewline
-Invoke-WebRequest 'https://github.com/kwizzt/wow-ask-addon/releases/download/v0.9.0/AskClaudeSetup.exe' -OutFile dist\web.exe
-Setup 'dist\web.exe' "/DIR=$first /RELAUNCH=1"
-$web = "$env:LOCALAPPDATA\io.github.kwizzt.askclaude"
-Wait-For '0.9.0 runs' { (Get-Process ask-claude -ErrorAction SilentlyContinue) -and (Test-Path $web) }
-Start-Sleep 6
-Wait-For '0.9.0 has the old addon' { Test-Path "$addons\AskClaude\AskClaude.toc" }
+Invoke-WebRequest 'https://github.com/kwizzt/wow-ask-addon/releases/download/v0.16.0/SagestoneSetup.exe' -OutFile dist\old.exe
+Setup 'dist\old.exe' '/RELAUNCH=1'
+Wait-For '0.16.0 runs' { Get-Process ask-claude -ErrorAction SilentlyContinue }
+Wait-For '0.16.0 has the old addon' { Test-Path "$addons\AskClaude\AskClaude.toc" }
 if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null } # some machines never had one
 Set-ItemProperty $run 'Ask Claude' "`"$first\ask-claude.exe`" --hidden"
-Setup 'dist\AskClaudeSetup.exe' '/RELAUNCH=1'
-Wait-For 'it is updated from 0.9.0 and opens' { (Running) -and (Get-Item $exe).Length -lt 3MB }
-Wait-For 'what the web engine kept is gone' { -not (Test-Path $web) }
-Wait-For 'the addon is updated from 0.9.0' { Current }
-Check 'settings are still kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
+Setup 'dist\SagestoneSetup.exe' '/RELAUNCH=1'
+Wait-For 'the new app opens' { Running }
+Wait-For 'the addon is updated' { Current }
+Check 'settings are kept' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
 Check 'the old program is closed' (-not (Get-Process ask-claude -ErrorAction SilentlyContinue))
 Wait-For 'the old folder is gone' { -not (Test-Path $first) }
+Check 'the shortcut opens the new app' ((New-Object -ComObject WScript.Shell).CreateShortcut($desktop).TargetPath -eq $exe)
 Check 'the settings in WoW moved' (((Get-Content "$saved\Sagestone.lua" -Raw) -match 'SagestoneDB = ') -and -not (Test-Path "$saved\AskClaude.lua"))
 $start = Get-ItemProperty $run
 Check 'it still starts with Windows, under its new name' (($start.Sagestone -eq "`"$exe`" --hidden") -and -not $start.'Ask Claude')

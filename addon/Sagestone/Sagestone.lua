@@ -1,9 +1,8 @@
 -- Sagestone: builds a marked block of text for you to copy. The Sagestone app
 -- answers it over the game. It never touches the network or the clipboard itself.
 
--- The two bindings keep the names they had first, which only WoW sees: it saves your keys under them.
-BINDING_NAME_ASKCLAUDE_HOVER = "Ask about item, quest or recipe, or type"
-BINDING_NAME_ASKCLAUDE_OPEN = "Type a question"
+BINDING_NAME_SAGESTONE_HOVER = "Ask about item, quest or recipe, or type"
+BINDING_NAME_SAGESTONE_OPEN = "Type a question"
 
 local HOVER_QUESTION = "What is this item for, and can I safely destroy or sell it? If it is left over from a quest, use the quest check below."
 local GEAR_QUESTION = "Is this an upgrade for any of my equipment sets? Give one verdict for each set heading under the item, with what I'd gain and lose."
@@ -1638,7 +1637,7 @@ end
 
 local function addKeyHint(tooltip, words)
 	if SagestoneDB.noHint then return end
-	local key = try(GetBindingKey, "ASKCLAUDE_HOVER")
+	local key = try(GetBindingKey, "SAGESTONE_HOVER")
 	if not usable(key) then return end
 	local name = try(GetBindingText, key)
 	tooltip:AddLine((usable(name) and name or key) .. ": " .. (words or "Ask Sagestone"), 0.56, 0.85, 0.79)
@@ -2296,7 +2295,7 @@ function drawList()
 
 	local unsure = #sorted.ask
 	askButton:SetShown(unsure > 0)
-	askButton:SetText(unsure == 1 and "Ask Claude about it" or "Ask Claude about " .. (unsure > MAX_ASKED and "the first " .. MAX_ASKED or "these " .. unsure))
+	askButton:SetText(unsure == 1 and "Ask Sagestone about it" or "Ask Sagestone about " .. (unsure > MAX_ASKED and "the first " .. MAX_ASKED or "these " .. unsure))
 	local top, bottom = 42 + summary:GetStringHeight() + 10, unsure > 0 and 50 or 16
 	area:SetPoint("TOPLEFT", 16, -top)
 	area:SetPoint("BOTTOMRIGHT", -36, bottom)
@@ -2414,6 +2413,19 @@ end
 ---------------------------------------------------------------------------
 -- Startup
 ---------------------------------------------------------------------------
+-- Your keys from before 0.17.0, which WoW saved under other names. See app/src/old.rs for when this can go.
+local function moveKeys()
+	if InCombatLockdown and InCombatLockdown() then return end -- the next login does it
+	local moved
+	for _, what in ipairs({"HOVER", "OPEN"}) do
+		local keys = {GetBindingKey("ASKCLAUDE_" .. what)}
+		if not GetBindingKey("SAGESTONE_" .. what) then
+			for _, key in ipairs(keys) do moved = SetBinding(key, "SAGESTONE_" .. what) or moved end
+		end
+	end
+	if moved then SaveBindings(GetCurrentBindingSet()) end
+end
+
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, _, name)
@@ -2426,6 +2438,7 @@ loader:SetScript("OnEvent", function(self, _, name)
 	C_Timer.After(15, buildQuestIndex)
 	C_Timer.After(20, loadBagnonNames)
 	startCleanup()
+	C_Timer.After(3, function() try(moveKeys) end)
 	-- Shift+click. Either name may be the one the game uses.
 	if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
 	if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
@@ -2438,8 +2451,7 @@ loader:SetScript("OnEvent", function(self, _, name)
 	end
 end)
 
-SLASH_SAGESTONE1 = "/sagestone"
-SLASH_SAGESTONE2 = "/claude"
+SLASH_SAGESTONE1 = "/ss"
 SlashCmdList.SAGESTONE = function(msg)
 	msg = trim(msg or ""):lower()
 	if msg == "hover" then Sagestone_AskHovered()

@@ -467,7 +467,7 @@ pub fn run() {
     let asked = |word: &str| std::env::args().any(|a| a == word);
     if asked("--remove") {
         win::tell_running(true);
-        store::adopt(&store::old_folder(), &store::folder());
+        old::move_settings();
         setup::remove();
         std::thread::sleep(std::time::Duration::from_secs(2)); // for the running copy to close
         return;
@@ -478,22 +478,9 @@ pub fn run() {
         }
         return;
     }
-    // An update starts this while the older app is still closing.
-    for _ in 0..20 {
-        if !win::old_app_running() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-    }
-    while win::old_app_running() {
-        if !win::retry("An older version of this app is open, and both would answer the same questions.\n\nClose it, then press Retry.") {
-            return;
-        }
-    }
-    store::adopt(&store::old_folder(), &store::folder());
+    old::move_settings();
     let hidden = asked("--hidden");
     host::run(move || {
-        setup::tidy(store::old_folder());
         status_changed();
         // Keeps the addon in WoW at this app's version, and shows the settings when something is missing.
         std::thread::spawn(move || {

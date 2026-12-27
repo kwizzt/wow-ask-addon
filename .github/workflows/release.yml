@@ -68,4 +68,4 @@ jobs:
         run: |
           awk -v v="## $BASE" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.txt
           if [ "$V" = "$BASE" ]; then KIND=--latest; else KIND=--prerelease; fi
-          gh release create "v$V" "$KIND" dist/SagestoneSetup.exe dist/SagestoneAddon.zip dist/AskClaudeSetup.exe dist/AskClaude.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt
+          gh release create "v$V" "$KIND" dist/SagestoneSetup.exe dist/SagestoneAddon.zip --target "$GITHUB_REF_NAME" --title "$V" --notes-file notes.txt

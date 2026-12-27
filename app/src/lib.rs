@@ -3,6 +3,7 @@
 #[cfg(windows)]
 mod app;
 mod claude;
+mod old;
 mod protocol;
 mod setup;
 mod store;

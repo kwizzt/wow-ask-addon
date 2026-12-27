@@ -29,7 +29,7 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 - **An item:** hover over it, press your key, then Ctrl+C. The answer opens in a small window over the game, and you can keep chatting there. Play in windowed fullscreen so it stays visible.
 - **A quest:** the same key works on quests in your log and tracker.
 - **A recipe:** hover over it in your profession window, press the key and type how many you're making. You see what to use from your bags and bank, and what to buy. No Ctrl+C needed.
-- **Clean up bags:** press the Sagestone button in your bag window, or type `/sagestone clean`. It shows what to keep, sell, auction or destroy, and never does any of it for you. Open each profession window once first, so it knows which materials you use.
+- **Clean up bags:** press the Sagestone button in your bag window, or type `/ss clean`. It shows what to keep, sell, auction or destroy, and never does any of it for you. Open each profession window once first, so it knows which materials you use.
 - **Links in chat:** hover over an item or quest someone posted and press the key. No need to click it.
 - **Any question:** press the same key while not over any of those, type it, press Enter, then Ctrl+C.
 - **Bring the answers back:** Ctrl+Shift+Space, which you can change in the app's Settings.
@@ -50,7 +50,5 @@ Run **Actions > Release > Run workflow** and pick who gets it. **beta** publishe
 ## Build it
 
 `app` is the Windows app (Rust, which paints its own windows), `addon` is the WoW addon, and `installer` builds and tests the setup. Run `installer/build.ps1` on Windows with Rust and Inno Setup.
-
-It was called Ask Claude until version 0.13. Updating moves its folders, settings and keys to the new name. `AskClaudeSetup.exe` and `AskClaude.zip` in a release are only there because versions before 0.13 look for those names when they update.
 
 The themes use changed copies of free fonts: see [FONTS.txt](app/fonts/FONTS.txt).
