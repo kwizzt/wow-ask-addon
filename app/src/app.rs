@@ -3,7 +3,7 @@ use crate::ui::host::{self, post, Task};
 use crate::ui::popup::{Item, WIDTH};
 use crate::ui::{theme, Do, Say, Status};
 use crate::win::{Handle, Signal};
-use crate::{claude, protocol, setup, store, update, win};
+use crate::{claude, old, protocol, setup, store, update, win};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex, MutexGuard};
