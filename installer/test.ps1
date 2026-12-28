@@ -85,7 +85,7 @@ Stop-Process -Name Sagestone -Force
 Start-Sleep 2
 
 python -m pip install -q uiautomation pillow
-python app\test\windows.py $exe
+python app\test\windows\run.py $exe
 Check 'app checks' ($LASTEXITCODE -eq 0)
 Start-Sleep 2
 

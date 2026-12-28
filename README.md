@@ -45,6 +45,9 @@ To go to one particular version, press **Choose** under **Updates**. The list st
 
 - While the app is open and not paused, it checks everything you copy for the addon's marker. Unmarked text is dropped: not saved, logged or sent.
 - Questions from the addon and their answers are saved on your computer in `%LOCALAPPDATA%\Sagestone\past.json`, for past chats and saved answers. **Delete all** in the list of past chats clears it.
+- What you copy goes to Claude with your level, race, class, zone, professions, gear and equipment sets. For an item that isn't gear, the quests that use it go along, or without Questie's data the ID numbers of the quests you've completed. Character names only go along when **Send bags and banks** is ticked.
+- Windows clipboard history (Win+V), if it's on, keeps your questions.
+- The app asks GitHub every few hours if there is a newer version, and only installs one when you press **Install**.
 - Blizzard has not approved the companion app. Use it at your own risk.
 
 ## Release it
@@ -53,6 +56,6 @@ Run **Actions > Release > Run workflow** and pick who gets it. **beta** publishe
 
 ## Build it
 
-`app` is the Windows app (Rust, which paints its own windows), `addon` is the WoW addon, and `installer` builds and tests the setup. Run `installer/build.ps1` on Windows with Rust and Inno Setup.
+`app` is the Windows app (Rust, which paints its own windows), `addon` is the WoW addon, and `installer` builds and tests the setup. The checks of the addon run anywhere with `lua5.1 app/test/bags.lua`. The checks of the finished app are in `app/test/windows`, and `installer/test.ps1` runs them on a clean Windows machine. Run `installer/build.ps1` on Windows with Rust and Inno Setup.
 
 The themes use changed copies of free fonts: see [FONTS.txt](app/fonts/FONTS.txt).
