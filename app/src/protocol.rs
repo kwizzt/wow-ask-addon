@@ -1,5 +1,7 @@
 //! The text the WoW addon copies, and the small pieces of it the app uses.
 
+/// What the addon puts in front of a question. The rest of its first line is an id, a length and a checksum.
+pub const MARK: &str = "[[WOWASK:v1:";
 /// The addon's bag and bank lists start with this and are always the last part.
 const STORED: &str = "\nWhat I have stored (";
 pub const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
@@ -13,7 +15,7 @@ pub fn checksum(data: &[u8]) -> String {
 /// (id, body) for an intact block from the addon, otherwise None.
 pub fn parse(text: &str) -> Option<(String, String)> {
     let text = text.replace('\r', "");
-    let (head, rest) = text.strip_prefix("[[WOWASK:v1:")?.split_once("]]\n")?;
+    let (head, rest) = text.strip_prefix(MARK)?.split_once("]]\n")?;
     let mut parts = head.split(':');
     let (id, size, sum) = (parts.next()?, parts.next()?, parts.next()?);
     let digits = |s: &str, most: usize| !s.is_empty() && s.len() <= most && s.bytes().all(|b| b.is_ascii_digit());
@@ -56,8 +58,20 @@ pub fn lighten(history: &[(String, String)], body: &str) -> Vec<(String, String)
     out
 }
 
-/// Name and a short note for the first linked item, if there is one.
-pub fn linked_item(body: &str) -> Option<(String, String)> {
+/// The item or quest a question is about, for the heading above its answer.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Item {
+    pub name: String,
+    pub note: String,
+    pub quest: bool,
+}
+
+/// The first linked item, or else the first linked quest.
+pub fn linked(body: &str) -> Option<Item> {
+    linked_item(body).or_else(|| linked_quest(body))
+}
+
+fn linked_item(body: &str) -> Option<Item> {
     let start = body.find("Linked item (ID ")?;
     let mut lines = body[start..].lines().skip(1).take_while(|l| !l.trim().is_empty());
     let name = lines.next()?.trim().to_string();
@@ -69,18 +83,17 @@ pub fn linked_item(body: &str) -> Option<(String, String)> {
             notes.push(format!("needs level {level}"));
         }
     }
-    Some((name, notes.join(", ")))
+    Some(Item { name, note: notes.join(", "), quest: false })
 }
 
-/// Name and a short note for the first linked quest, if there is one.
-pub fn linked_quest(body: &str) -> Option<(String, String)> {
+fn linked_quest(body: &str) -> Option<Item> {
     let start = body.find("\nLinked quest (ID ")? + 1;
     let mut lines = body[start..].lines().skip(1).take_while(|l| !l.trim().is_empty());
     let name = lines.next()?.trim().to_string();
     let status = lines.find_map(|l| l.strip_prefix("My status: "))?.replace("in my log", "in your log").replace(" to me", " to you").replace("my race", "your race");
     let mut letters = status.chars();
     let note = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default();
-    Some((name, note))
+    Some(Item { name, note, quest: true })
 }
 
 /// The question as shown in the chat, without the addon's extra wording.
@@ -130,12 +143,10 @@ mod tests {
 
     #[test]
     fn reads_what_the_addon_really_copies() {
-        // Written by the addon's own Lua code: see the tests.
-        for path in std::env::var("ASK_BLOCKS").unwrap_or_default().split(',').filter(|p| !p.is_empty()) {
-            let text = std::fs::read_to_string(path).unwrap();
-            let start = text.find("[[WOWASK").unwrap();
-            assert!(parse(&text[start..]).is_some(), "{path}");
-        }
+        // test/bags.lua checks that the addon still copies exactly this.
+        let (_, body) = parse(include_str!("../test/question.txt")).unwrap();
+        assert_eq!(shown_question(&body), "Where do I find Purple Lotus?");
+        assert!(character(&body).starts_with("Character: level 60 Human Paladin\n"));
     }
 
     #[test]
@@ -157,11 +168,11 @@ mod tests {
     fn item_and_wording() {
         let body = "Question: [Flameslash Crescent] Is this an upgrade for any of my equipment sets? Give a verdict.\n\n\
                     Linked item (ID 9):\nFlameslash Crescent\nTwo-Hand  Axe\n(50.6 damage per second)\nRequires Level 54\n\nCharacter: level 54";
-        assert_eq!(linked_item(body), Some(("Flameslash Crescent".into(), "50.6 DPS, needs level 54".into())));
+        assert_eq!(linked(body), Some(Item { name: "Flameslash Crescent".into(), note: "50.6 DPS, needs level 54".into(), quest: false }));
         assert_eq!(shown_question(body), "[Flameslash Crescent] Is this an upgrade for any of my equipment sets?");
         let quest = "Question: [Rock Hunt] What next?\n\nLinked quest (ID 77):\nRock Hunt\nLevel 54 quest\nMy status: in my log, 1 of 2 parts done\nGoal: x";
-        assert_eq!(linked_quest(quest), Some(("Rock Hunt".into(), "In your log, 1 of 2 parts done".into())));
-        assert_eq!((linked_quest(body), linked_item(quest)), (None, None));
+        assert_eq!(linked(quest), Some(Item { name: "Rock Hunt".into(), note: "In your log, 1 of 2 parts done".into(), quest: true }));
+        assert_eq!(linked("Question: Where?"), None);
         assert_eq!(shown_question("Question: Where? And why?"), "Where? And why?");
         assert_eq!(clean("## Hi\n\n\n\n**Yes**, `x`\n"), "Hi\n\nYes, x");
     }

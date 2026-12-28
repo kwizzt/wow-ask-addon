@@ -45,7 +45,7 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     const TEXT: u32 = 13; // CF_UNICODETEXT
-    const MARK: &str = "[[WOWASK:v1:";
+    const MARK: &str = crate::protocol::MARK;
     const MESSAGES: &str = "Sagestone messages"; // the hidden window that hears from Windows
     const OPEN: u32 = WM_APP + 1;
     const NEW_KEYS: u32 = WM_APP + 2;
@@ -223,22 +223,26 @@ mod imp {
     pub fn main_screen() -> Area {
         unsafe {
             let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            let a = Area { x: 0, y: 0, width, height, scale: 1.0 };
-            Area { scale: scale_at(a.x, a.y), ..a }
+            Area { x: 0, y: 0, width, height, scale: scale_at(0, 0) }
         }
     }
 
     /// The display scale of the screen at a place, or of the nearest one.
-    pub fn scale_at(x: i32, y: i32) -> f64 {
+    fn scale_at(x: i32, y: i32) -> f64 {
         let (mut across, mut down) = (96, 96);
         unsafe { GetDpiForMonitor(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut across, &mut down) };
         across.max(48) as f64 / 96.0
     }
 
+    /// The display scale for a popup at a place. A point a little inside its corner decides, so its size doesn't matter.
+    pub fn popup_scale(x: i32, y: i32) -> f64 {
+        scale_at(x.saturating_add(200), y.saturating_add(40))
+    }
+
     /// Whether a remembered place still shows most of the popup, for when a monitor was unplugged.
     pub fn on_screen(x: i32, y: i32) -> bool {
-        let there = |x: i32, y: i32| unsafe { !MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_null() };
-        there(x + 200, y + 40) && there(x + 200, y + 100)
+        let there = |down: i32| unsafe { !MonitorFromPoint(POINT { x: x.saturating_add(200), y: y.saturating_add(down) }, MONITOR_DEFAULTTONULL).is_null() };
+        there(40) && there(100)
     }
 
     pub fn area(window: Handle) -> Option<Area> {
@@ -285,25 +289,10 @@ mod imp {
 }
 
 #[cfg(not(windows))]
-#[allow(dead_code)]
 mod imp {
-    //! Lets the rest be compiled and tested on other systems.
-    use super::{Area, Handle, Signal};
-    pub fn only_one() -> bool { true }
-    pub fn tell_running(_: bool) {}
-    pub fn set_keys(_: (u32, u32)) {}
+    //! What the parts that can be tested on other systems need.
     pub fn registry(_: bool, _: &str, _: &str) -> Option<String> { None }
-    pub fn starts_with_windows() -> bool { false }
     pub fn start_with_windows(_: Option<&str>) {}
-    pub fn pick_folder(_: &str) -> Option<std::path::PathBuf> { None }
-    pub fn watch(_: (u32, u32), _: impl Fn(Signal) + Send + 'static) {}
-    pub fn front() -> Handle { 0 }
-    pub fn game_in_front() -> Option<Handle> { None }
-    pub fn area(_: Handle) -> Option<Area> { None }
-    pub fn show_quietly(_: Handle, _: i32, _: i32) {}
-    pub fn take_keyboard(_: Handle) {}
-    pub fn give_keyboard(_: Handle) {}
-    pub fn hide(_: Handle) {}
 }
 
 pub use imp::*;

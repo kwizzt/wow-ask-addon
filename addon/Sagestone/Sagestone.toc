@@ -7,4 +7,23 @@
 ## OptionalDeps: Syndicator, Baganator, BagBrother, Bagnon, Bagnonium, Auctionator, TradeSkillMaster, QuestieDB, Questie
 ## SavedVariables: SagestoneDB
 
+Basics.lua
+Items.lua
+Prices.lua
+Quests.lua
+Gear.lua
+Bags.lua
+QuestText.lua
+Question.lua
+Crafting.lua
+Widgets.lua
+Choices.lua
+Box.lua
+Typing.lua
+Copying.lua
+CraftList.lua
+Hover.lua
+CleanupRules.lua
+BagWindows.lua
+CleanupList.lua
 Sagestone.lua

@@ -1,10 +1,9 @@
 //! What the popup and the settings window have in common: things you can point at, press or read.
+use super::anim::{Anim, OUT};
 use super::draw::{Canvas, Color, Rect};
 use super::text::{Fonts, Style, Text};
+use super::theme::Theme;
 use std::rc::Rc;
-
-pub const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
-pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub fn nice(word: &str) -> String {
     word[..1].to_uppercase() + &word[1..]
@@ -48,6 +47,7 @@ pub enum Id {
     KeysNote,
     Keys,
     Spot,
+    PopupNote,
     Try,
     Paused,
     Startup,
@@ -58,12 +58,13 @@ pub enum Id {
     Release(usize),
     ReleaseNote(usize),
     MoreReleases,
+    MoreNote,
     PlaceNote,
     PlaceOpen,
     PlaceMove,
     Check,
     CheckNote,
-    Label(usize),
+    About,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -140,6 +141,13 @@ pub struct Held {
     pub alt: bool,
 }
 
+#[cfg(test)]
+impl Held {
+    pub const NONE: Held = Held { ctrl: false, shift: false, alt: false };
+    pub const CTRL: Held = Held { ctrl: true, ..Held::NONE };
+    pub const SHIFT: Held = Held { shift: true, ..Held::NONE };
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Input {
     Down { x: f64, y: f64, times: u32, shift: bool },
@@ -193,7 +201,7 @@ pub fn tab_from(nodes: &[Node], from: Option<Id>, back: bool) -> Option<Id> {
 /// How strongly each thing under the mouse is lit, so it lights up softly.
 #[derive(Default)]
 pub struct Glow {
-    lit: Vec<(Id, super::anim::Anim)>,
+    lit: Vec<(Id, Anim)>,
     hot: Option<Id>,
 }
 
@@ -206,10 +214,10 @@ impl Glow {
         for (id, to) in [(self.hot, 0.0), (hot, 1.0)] {
             let Some(id) = id else { continue };
             let at = self.lit.iter().position(|(lit, _)| *lit == id).unwrap_or_else(|| {
-                self.lit.push((id, super::anim::Anim::still(0.0)));
+                self.lit.push((id, Anim::still(0.0)));
                 self.lit.len() - 1
             });
-            self.lit[at].1.go(to, now, time, super::anim::OUT);
+            self.lit[at].1.go(to, now, time, OUT);
         }
         self.hot = hot;
         self.lit.retain(|(id, a)| Some(*id) == hot || a.moving(now));
@@ -233,10 +241,10 @@ pub fn centered(c: &mut Canvas, fonts: &mut Fonts, text: &Rc<Text>, b: Rect, col
     fonts.draw(c, text, b.x + (b.w - text.width) / 2.0, b.y + (b.h - text.height) / 2.0, color);
 }
 
-/// A row of choices of which one is on.
-pub fn choices(c: &mut Canvas, fonts: &mut Fonts, nodes: &[Node], glow: &Glow, now: f64, r: f64, over: Color) {
+/// The choices among these things, with the ones that are on standing out.
+pub fn choices<'a>(c: &mut Canvas, fonts: &mut Fonts, nodes: impl Iterator<Item = &'a Node>, glow: &Glow, now: f64, r: f64, over: Color) {
     let t = fonts.theme;
-    for n in nodes {
+    for n in nodes.filter(|n| n.role == Role::Choice) {
         if n.on {
             t.on.draw(c, n.area, r, 0.0);
         } else {
@@ -248,7 +256,7 @@ pub fn choices(c: &mut Canvas, fonts: &mut Fonts, nodes: &[Node], glow: &Glow, n
 }
 
 /// A line between two parts.
-pub fn rule(c: &mut Canvas, t: &super::theme::Theme, x: f64, y: f64, wide: f64) {
+pub fn rule(c: &mut Canvas, t: &Theme, x: f64, y: f64, wide: f64) {
     let (tall, color, under) = t.rule;
     c.fill(Rect { x, y, w: wide, h: tall }, 0.0, color);
     if let Some(under) = under {

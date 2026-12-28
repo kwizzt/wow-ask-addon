@@ -138,6 +138,11 @@ impl Theme {
     pub fn pick(&self) -> Style {
         if self.choice.bold { self.button() } else { self.small }
     }
+
+    /// How round a button without a face is while the mouse lights it up.
+    pub fn flat_round(&self) -> f64 {
+        self.on.round(9.0).min(9.0)
+    }
 }
 
 impl PartialEq for Theme {

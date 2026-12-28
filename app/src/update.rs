@@ -6,10 +6,12 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-const REPO: &str = "kwizzt/wow-ask-addon";
+const API: &str = "https://api.github.com/repos/kwizzt/wow-ask-addon/releases";
 /// Where the code, the versions and the help are.
 pub const SITE: &str = "https://github.com/kwizzt/wow-ask-addon";
 const FILE: &str = "SagestoneSetup.exe";
+/// Before this one the program had another name and kept its settings elsewhere, so going back further would leave two of it.
+const OLDEST: &str = "0.17.0-beta.4";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Update {
@@ -20,15 +22,12 @@ pub struct Update {
     digest: String,
 }
 
-#[cfg(test)]
-#[cfg_attr(not(windows), allow(dead_code))]
 impl Update {
+    #[cfg(all(test, windows))]
     pub fn pretend(version: &str, notes: &str) -> Update {
         Update { version: version.into(), notes: notes.into(), at: 0, url: String::new(), digest: String::new() }
     }
-}
 
-impl Update {
     pub fn finished(&self) -> bool {
         !self.version.contains('-')
     }
@@ -44,9 +43,6 @@ impl Update {
         number(&self.version) < Some(([0, 17, 2], 0))
     }
 }
-
-/// Before this one the program had another name and kept its settings elsewhere, so going back further would leave two of it.
-const OLDEST: &str = "0.17.0-beta.4";
 
 /// "2026-12-27T22:34:25Z" in milliseconds since 1970.
 fn moment(text: &str) -> Option<u64> {
@@ -69,10 +65,7 @@ fn all(releases: &Value) -> Vec<Update> {
 }
 
 pub fn versions() -> Result<Vec<Update>, String> {
-    let file = folder()?.join("versions.json");
-    fetch(&format!("https://api.github.com/repos/{REPO}/releases?per_page=100"), 5_000_000, &file)?;
-    let text = std::fs::read(file).map_err(|e| e.to_string())?;
-    Ok(all(&serde_json::from_slice(&text).map_err(|e| e.to_string())?))
+    Ok(all(&ask_github("?per_page=100", 5_000_000, "versions.json")?))
 }
 
 /// "1.2.0-beta.3" comes before "1.2.0", and after "1.2.0-beta.2".
@@ -93,7 +86,7 @@ fn read(release: &Value, current: &str) -> Option<Update> {
 
 fn details(release: &Value) -> Option<Update> {
     let version = release["tag_name"].as_str()?;
-    let home = format!("https://github.com/{REPO}/releases/download/");
+    let home = format!("{SITE}/releases/download/");
     let asset = release["assets"].as_array()?.iter().find(|a| a["name"] == FILE)?;
     Some(Update {
         version: version.trim_start_matches('v').to_string(),
@@ -120,6 +113,14 @@ fn fetch(url: &str, most: u32, to: &Path) -> Result<(), String> {
     if done.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&done.stderr).trim().to_string()) }
 }
 
+/// What GitHub says about the releases, or about one of them. `file` is where it is put meanwhile.
+fn ask_github(which: &str, most: u32, file: &str) -> Result<Value, String> {
+    let file = folder()?.join(file);
+    fetch(&format!("{API}{which}"), most, &file)?;
+    let text = std::fs::read(file).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&text).map_err(|e| e.to_string())
+}
+
 fn folder() -> Result<PathBuf, String> {
     let folder = std::env::temp_dir().join("sagestone-update");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -128,11 +129,7 @@ fn folder() -> Result<PathBuf, String> {
 
 /// GitHub's "latest" is never a beta. With `beta`, whichever version is newest counts.
 pub fn find(beta: bool) -> Result<Option<Update>, String> {
-    let file = folder()?.join("latest.json");
-    let which = if beta { "releases?per_page=20" } else { "releases/latest" };
-    fetch(&format!("https://api.github.com/repos/{REPO}/{which}"), 2_000_000, &file)?;
-    let text = std::fs::read(file).map_err(|e| e.to_string())?;
-    let found: Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    let found = ask_github(if beta { "?per_page=20" } else { "/latest" }, 2_000_000, "latest.json")?;
     Ok(if beta { newest(&found, env!("CARGO_PKG_VERSION")) } else { read(&found, env!("CARGO_PKG_VERSION")) })
 }
 
@@ -150,11 +147,7 @@ pub fn relocate(to: &Path) -> Result<(), String> {
 }
 
 fn published(version: &str) -> Result<Update, String> {
-    let file = folder()?.join("own.json");
-    fetch(&format!("https://api.github.com/repos/{REPO}/releases/tags/v{version}"), 1_000_000, &file)
-        .map_err(|_| "Couldn't get the installer from GitHub. Try again later.")?;
-    let text = std::fs::read(file).map_err(|e| e.to_string())?;
-    let release = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    let release = ask_github(&format!("/tags/v{version}"), 1_000_000, "own.json").map_err(|_| "Couldn't get the installer from GitHub. Try again later.")?;
     details(&release).ok_or("This version's installer isn't on GitHub.".into())
 }
 
