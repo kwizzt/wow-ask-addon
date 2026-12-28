@@ -1,6 +1,6 @@
 [package]
 name = "sagestone"
-version = "0.18.0"
+version = "0.18.1"
 edition = "2021"
 description = "Sagestone: ask Claude about WoW Forever, over the game (unofficial)"
 build = "build.rs"
