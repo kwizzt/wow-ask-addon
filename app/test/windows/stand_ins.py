@@ -30,7 +30,7 @@ with open(os.path.join(work, "claude.cmd"), "w") as f:
     f.write('@"%s" "%s" %%*\n' % (sys.executable, os.path.join(work, "claude.py")))
 
 GAME_CODE = '''import tkinter
-r = tkinter.Tk(); r.title(GAME); r.geometry("1000x700+10+10"); r.configure(bg="#406040")
+r = tkinter.Tk(); r.title("World of Warcraft"); r.geometry("1000x700+10+10"); r.configure(bg="#406040")
 r.bind("<Key>", lambda e: open(%r, "a").write(e.char)); r.mainloop()''' % os.path.join(work, "game-keys.txt")
 
 

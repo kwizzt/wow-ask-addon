@@ -6,7 +6,9 @@ local _, ns = ...
 for _, name in ipairs({"plain", "itemKind", "priceOf", "questCheck", "compareGear", "whereIs", "describeQuest", "buildBody", "readRecipe",
 	"newText", "addSourceChoices", "buildBox", "showTyping", "ask", "openRecipe", "watchLinks", "sortBags", "markItems", "cleanUp"}) do
 	if not ns[name] then
-		print("Sagestone was updated. Restart WoW to use it: /reload isn't enough this time.")
+		local function tell() print("Sagestone was updated. Restart WoW to use it: /reload isn't enough this time.") end
+		Sagestone_AskHovered, Sagestone_Open = tell, tell -- what your keys call
+		tell()
 		return
 	end
 end

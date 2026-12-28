@@ -63,7 +63,7 @@ local function ownedLink(id)
 	local found = ns.eachBagSlot(function(bag, slot)
 		local link = try(C_Container.GetContainerItemLink, bag, slot)
 		return idOf(link) == id and link
-	end)
+	end, 5) -- at the bank, 5 can be the first bag there
 	return found or "item:" .. id, found ~= nil
 end
 

@@ -1,6 +1,6 @@
 -- Bag cleanup: decides what to keep, sell, auction or destroy, and why. CleanupList.lua shows it.
 local _, ns = ...
-local usable, plain, try, slotsFor, money, isDone = ns.usable, ns.plain, ns.try, ns.slotsFor, ns.money, ns.isDone
+local usable, plain, try, slotsFor, isDone = ns.usable, ns.plain, ns.try, ns.slotsFor, ns.isDone
 
 -- In the order they are listed. frees: whether it would empty bag slots
 local GROUPS = {

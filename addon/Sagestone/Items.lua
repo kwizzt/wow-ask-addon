@@ -51,10 +51,10 @@ local SLOTS = {
 -- The slots a piece of gear goes in, or nil if you can't wear it.
 local function slotsFor(link) return SLOTS[itemKind(link) or ""] end
 
--- Every slot of the bags on you. Stops when fn returns something, and returns that.
+-- Every slot of the bags on you, or up to the last one given. Stops when fn returns something, and returns that.
 local LAST_BAG = NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5
-local function eachBagSlot(fn)
-	for bag = 0, LAST_BAG do
+local function eachBagSlot(fn, last)
+	for bag = 0, last or LAST_BAG do
 		for slot = 1, try(C_Container and C_Container.GetContainerNumSlots, bag) or 0 do
 			local result = fn(bag, slot)
 			if result then return result end

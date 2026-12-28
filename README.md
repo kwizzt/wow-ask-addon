@@ -26,12 +26,13 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 
 ## Use it
 
-- **An item:** hover over it, press your key, then Ctrl+C. The answer opens in a small window over the game, and you can keep chatting there. Play in windowed fullscreen so it stays visible.
-- **A quest:** the same key works on quests in your log and tracker.
-- **A recipe:** hover over it in your profession window, press the key and type how many you're making. You see what to use from your bags and bank, and what to buy. No Ctrl+C needed.
+- **An item:** hover over it, press your key, then Ctrl+C. The answer opens in a small window over the game, and you can keep chatting there. Play in windowed fullscreen so it stays visible. Gear is compared with your saved equipment sets, and you pick which ones in the menu next to **Send**.
+- **A quest:** the same key works on quests in your log and tracker. With Questie, the check of leftover quest items is ready about 15 to 30 seconds after you log in.
+- **A recipe:** hover over it in your profession window, press the key and type how many you're making. You see what to use from your bags and bank, and what to buy. No Ctrl+C needed. At the auction house, Shift+click a material to search for it.
 - **Clean up bags:** press the Sagestone button in your bag window, or type `/ss clean`. It shows what to keep, sell, auction or destroy, and never does any of it for you. Open each profession window once first, so it knows which materials you use.
 - **Links in chat:** hover over an item or quest someone posted and press the key. No need to click it.
-- **Any question:** press the same key while not over any of those, type it, press Enter, then Ctrl+C.
+- **Any question:** press the same key while not over any of those, type it, press Enter, then Ctrl+C. Shift+click or Ctrl+click an item to link it.
+- **In a macro:** `/ss hover` does what your key does.
 - **Bring the answers back:** Ctrl+Shift+Space, which you can change in the app's Settings.
 - **Past chats:** press the clock at the top of the popup to read or go on with your last 100 chats.
 

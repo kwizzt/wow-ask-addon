@@ -24,7 +24,8 @@ local function headline(question)
 	-- It is named above, so leave it out of the wording.
 	local words = trim(plain((question:gsub("|c[^|]*|H" .. kind .. ":.-|h.-|h|r", "", 1))))
 	for _, known in pairs(ns.QUESTIONS) do
-		if known.short and words:find(known.ask, 1, true) then words = known.short break end
+		-- An item's question can have more after it that isn't worth showing. After a quest's there is only what you typed.
+		if known.short and (words == known.ask or item and words:find(known.ask, 1, true)) then words = known.short break end
 	end
 	if item then
 		local icon, color = ns.itemLook(item)

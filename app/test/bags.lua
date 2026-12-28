@@ -304,6 +304,11 @@ if which == "restart" then
 	end
 	local alone = saidWithout(function(file) return file ~= files[#files] end)
 	check("and with only the last file", has(alone, "Restart WoW"), alone)
+	local said, kept = nil, print
+	print = function(text) said = text end
+	Sagestone_AskHovered()
+	print = kept
+	check("your keys say so too", has(said or "", "Restart WoW"), said)
 	check("and doesn't start", not find(function(f) return f.events.ADDON_LOADED end), "")
 	os.exit(failures == 0 and 0 or 1)
 end
