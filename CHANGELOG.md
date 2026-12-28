@@ -1,5 +1,11 @@
 # Changes
 
+## 0.18.1
+
+- Restart WoW after this update. The addon is now made of several files, and `/reload` doesn't find new ones.
+- The code of the addon and the app was cleaned up. Everything works as before.
+- Fixed: after pressing your key on something in chat during combat, your next typed question could be treated as if it was about that.
+
 ## 0.18.0
 
 - Past chats: the clock at the top of the popup lists your last 100 chats. Open one to read it or go on with it, or delete it. They're kept on your computer only.

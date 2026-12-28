@@ -1,7 +1,8 @@
 //! Past chats, kept on this computer. They are also what answers a question that was asked before.
-use crate::protocol;
+use crate::protocol::{self, Item};
 use crate::store;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::sync::{Mutex, MutexGuard};
 
 const MOST: usize = 100; // chats kept
@@ -16,7 +17,7 @@ pub struct Turn {
     pub at: u64, // when Claude gave the answer
     pub key: String,
     pub shown: String,
-    pub item: Option<(String, String, bool)>, // name, note, and whether it is a quest
+    pub item: Option<Item>,
     pub body: String,
     pub answer: String,
     pub model: String,
@@ -65,7 +66,6 @@ pub fn key(body: &str, history: &[(String, String)], model: &str, effort: &str, 
         all.extend(protocol::lighten(history, body).into_iter().flat_map(|(question, answer)| [question, answer]));
         all.push(body.to_string());
     }
-    use sha2::{Digest, Sha256};
     let mut sum = Sha256::new();
     for part in all {
         sum.update((part.len() as u64).to_le_bytes());
@@ -80,7 +80,7 @@ fn read(v: &Value) -> Vec<Chat> {
     let words = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let turn = |v: &Value| Turn {
         at: v["at"].as_u64().unwrap_or(0), key: words(&v["key"]), shown: words(&v["shown"]),
-        item: v["item"].is_object().then(|| (words(&v["item"]["name"]), words(&v["item"]["note"]), v["item"]["quest"] == true)),
+        item: v["item"].is_object().then(|| Item { name: words(&v["item"]["name"]), note: words(&v["item"]["note"]), quest: v["item"]["quest"] == true }),
         body: words(&v["body"]), answer: words(&v["answer"]), model: words(&v["model"]), effort: words(&v["effort"]),
     };
     v["chats"].as_array().into_iter().flatten().map(|v| Chat {
@@ -91,7 +91,7 @@ fn read(v: &Value) -> Vec<Chat> {
 
 fn written(chats: &[Chat]) -> Value {
     let turn = |t: &Turn| json!({
-        "at": t.at, "key": t.key, "shown": t.shown, "item": t.item.as_ref().map(|(name, note, quest)| json!({"name": name, "note": note, "quest": quest})),
+        "at": t.at, "key": t.key, "shown": t.shown, "item": t.item.as_ref().map(|i| json!({"name": i.name, "note": i.note, "quest": i.quest})),
         "body": t.body, "answer": t.answer, "model": t.model, "effort": t.effort,
     });
     json!({"chats": chats.iter().map(|c| json!({"id": c.id, "used": c.used, "turns": c.turns.iter().map(turn).collect::<Vec<_>>()})).collect::<Vec<_>>()})
@@ -165,9 +165,9 @@ fn brief(chat: &Chat, now: u64) -> Brief {
         about.push(format!("{} questions", chat.turns.len()));
     }
     let title = match &first.item {
-        Some((name, ..)) => {
+        Some(item) => {
             about.push(asked);
-            name.clone()
+            item.name.clone()
         }
         None => asked,
     };
@@ -192,7 +192,7 @@ mod tests {
     const BODY: &str = "Question: [Ring] What is it?\n\nLinked item (ID 1):\nRing\n\nCharacter: level 54 Human Paladin\nZone: Westfall\nEquipped gear: Old Helm";
 
     fn turn(key: &str, at: u64) -> Turn {
-        Turn { at, key: key.into(), shown: format!("[Ring] {key}?"), item: Some(("Ring".into(), "".into(), false)), body: key.into(), answer: "Yes.".into(), ..Default::default() }
+        Turn { at, key: key.into(), shown: format!("[Ring] {key}?"), item: Some(Item { name: "Ring".into(), ..Default::default() }), body: key.into(), answer: "Yes.".into(), ..Default::default() }
     }
 
     #[test]

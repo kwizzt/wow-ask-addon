@@ -342,7 +342,7 @@ fn trace(drawing: &str, to: Place) -> Vec<(Points, bool)> {
 }
 
 pub struct Shadow {
-    key: (u64, u64, u64),
+    key: (u64, u64),
     size: usize, // of the corner kept, whose last row and column repeat along the sides
     reach: i32,
     corner: Vec<u8>,
@@ -350,7 +350,7 @@ pub struct Shadow {
 
 impl Shadow {
     /// One corner of a blurred rounded box.
-    fn new(key: (u64, u64, u64), r: f64, blur: f64) -> Shadow {
+    fn new(key: (u64, u64), r: f64, blur: f64) -> Shadow {
         let sigma = (blur / 2.0).max(0.01);
         let reach = (sigma * 3.0).ceil() as usize;
         let size = r.ceil() as usize + 2 * reach + 1;
@@ -417,8 +417,8 @@ impl<'a> Canvas<'a> {
         Canvas { pixels, width, height, scale, dx: 0.0, dy: 0.0, alpha: 1.0, lcd: false, clip: (0, 0, width, height), round: None, hole: None, shadows }
     }
 
-    pub fn clear(&mut self, value: u32) {
-        self.pixels.fill(value);
+    pub fn clear(&mut self, color: Color) {
+        self.pixels.fill(whole(color));
     }
 
     /// In real pixels, on their edges, so straight sides are sharp.
@@ -730,7 +730,7 @@ impl<'a> Canvas<'a> {
     /// The soft shadow around a box, moved down a little. Nothing is painted under the box itself.
     pub fn shadow(&mut self, b: Rect, r: f64, down: f64, blur: f64, color: Color) {
         let s = self.scale;
-        let key = ((r * s).to_bits(), (blur * s).to_bits(), 0);
+        let key = ((r * s).to_bits(), (blur * s).to_bits());
         let at = self.shadows.iter().position(|w| w.key == key).unwrap_or_else(|| {
             if self.shadows.len() > 3 {
                 self.shadows.remove(0);
@@ -824,7 +824,7 @@ mod tests {
         let grain = Grain { color: rgb(0xFFFFFF), strength: 0.5, across: 0.1, down: 0.1, seed: 3 };
         let tile = grain.tile(1.0);
         let mean = tile.iter().map(|v| *v as f64).sum::<f64>() / tile.len() as f64;
-        assert!(mean > 5.0 && mean < 30.0 && tile.iter().any(|v| *v == 0), "{mean}");
+        assert!(mean > 5.0 && mean < 30.0 && tile.contains(&0), "{mean}");
     }
 
     #[test]

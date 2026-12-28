@@ -2,9 +2,28 @@
 ## Title: Sagestone
 ## IconTexture: Interface\AddOns\Sagestone\icon
 ## Notes: Answers from Claude about items, quests and your character. Uses copy and paste.
-## Version: 0.18.0
+## Version: 0.18.1
 ## X-Website: https://github.com/kwizzt/wow-ask-addon
 ## OptionalDeps: Syndicator, Baganator, BagBrother, Bagnon, Bagnonium, Auctionator, TradeSkillMaster, QuestieDB, Questie
 ## SavedVariables: SagestoneDB
 
+Basics.lua
+Items.lua
+Prices.lua
+Quests.lua
+Gear.lua
+Bags.lua
+QuestText.lua
+Question.lua
+Crafting.lua
+Widgets.lua
+Choices.lua
+Box.lua
+Typing.lua
+Copying.lua
+CraftList.lua
+Hover.lua
+CleanupRules.lua
+BagWindows.lua
+CleanupList.lua
 Sagestone.lua

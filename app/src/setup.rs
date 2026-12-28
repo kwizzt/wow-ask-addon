@@ -5,12 +5,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FLAVOR: &str = "_forever_";
-const ADDON: [(&str, &[u8]); 4] = [
-    ("Sagestone.toc", include_bytes!("../../addon/Sagestone/Sagestone.toc")),
-    ("Sagestone.lua", include_bytes!("../../addon/Sagestone/Sagestone.lua")),
-    ("Bindings.xml", include_bytes!("../../addon/Sagestone/Bindings.xml")),
-    ("icon.tga", include_bytes!("../../addon/Sagestone/icon.tga")),
+
+/// The addon's files, which the app brings along. A test checks that none is missing.
+macro_rules! files {
+    ($($name:literal)*) => { &[$(($name, include_bytes!(concat!("../../addon/Sagestone/", $name)))),*] };
+}
+const ADDON: &[(&str, &[u8])] = files![
+    "Sagestone.toc" "Bindings.xml" "icon.tga"
+    "Basics.lua" "Items.lua" "Prices.lua" "Quests.lua" "Gear.lua" "Bags.lua" "QuestText.lua" "Question.lua" "Crafting.lua" "Widgets.lua" "Choices.lua"
+    "Box.lua" "Typing.lua" "Copying.lua" "CraftList.lua" "Hover.lua" "CleanupRules.lua" "BagWindows.lua" "CleanupList.lua" "Sagestone.lua"
 ];
+/// Where the app remembers the WoW folder it found, or that you picked.
+pub const WOW_FOLDER: &str = "wow-folder.txt";
 
 /// Accepts the WoW folder, the _forever_ folder, or anything inside it.
 pub fn forever_folder(path: &Path) -> Option<PathBuf> {
@@ -22,8 +28,13 @@ pub fn forever_folder(path: &Path) -> Option<PathBuf> {
     })
 }
 
+/// An addon's folder in WoW.
+pub fn addon_folder(forever: &Path, name: &str) -> PathBuf {
+    forever.join("Interface").join("AddOns").join(name)
+}
+
 fn remembered() -> Option<PathBuf> {
-    let text = std::fs::read_to_string(store::folder().join("wow-folder.txt")).ok()?;
+    let text = std::fs::read_to_string(store::folder().join(WOW_FOLDER)).ok()?;
     Some(PathBuf::from(text.trim())).filter(|p| p.is_dir())
 }
 
@@ -42,27 +53,38 @@ fn find_wow() -> Option<PathBuf> {
     places.iter().filter(|p| p.is_dir()).find_map(|p| forever_folder(p))
 }
 
+/// What to do in WoW before it notices a change to the addon.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Then {
+    #[default]
+    Nothing,
+    /// Restart it, and then set your key: the addon wasn't there before.
+    SetUp,
+    Reload,
+    /// The update brought new files, and WoW only finds those when it starts.
+    Restart,
+}
+
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Addon {
     pub installed: bool,
-    pub folder: String,
     pub problem: String,
-    /// What to do in WoW before it notices: "restart", "reload" or nothing.
-    pub then: &'static str,
+    pub then: Then,
 }
 
 /// Copies the addon in if it is missing or from another version.
 fn install_into(forever: &Path) -> Addon {
-    let folder = forever.join("Interface").join("AddOns").join("Sagestone");
-    let new = !folder.join(ADDON[0].0).is_file();
-    let mut changed = false;
+    let folder = addon_folder(forever, "Sagestone");
+    let there = |name: &str| folder.join(name).is_file();
+    let after = if !there(ADDON[0].0) { Then::SetUp } else if ADDON.iter().any(|(name, _)| !there(name)) { Then::Restart } else { Then::Reload };
+    let mut then = Then::Nothing;
     let mut write = || -> std::io::Result<()> {
         for (name, data) in ADDON {
             let path = folder.join(name);
             if std::fs::read(&path).ok().as_deref() != Some(data) {
                 std::fs::create_dir_all(&folder)?;
                 std::fs::write(path, data)?;
-                changed = true;
+                then = after;
             }
         }
         Ok(())
@@ -71,12 +93,7 @@ fn install_into(forever: &Path) -> Addon {
     if problem.is_empty() {
         problem = old::move_addon(forever);
     }
-    Addon {
-        installed: problem.is_empty(),
-        folder: folder.to_string_lossy().into_owned(),
-        problem,
-        then: if !changed { "" } else if new { "restart" } else { "reload" },
-    }
+    Addon { installed: problem.is_empty(), problem, then }
 }
 
 pub fn addon(chosen: Option<&Path>) -> Addon {
@@ -91,7 +108,7 @@ pub fn addon(chosen: Option<&Path>) -> Addon {
     let done = install_into(&forever);
     if done.installed {
         let _ = std::fs::create_dir_all(store::folder());
-        let _ = std::fs::write(store::folder().join("wow-folder.txt"), forever.to_string_lossy().as_bytes());
+        let _ = std::fs::write(store::folder().join(WOW_FOLDER), forever.to_string_lossy().as_bytes());
     }
     done
 }
@@ -100,7 +117,7 @@ pub fn addon(chosen: Option<&Path>) -> Addon {
 pub fn remove() {
     win::start_with_windows(None);
     if let Some(forever) = remembered() {
-        let folder = forever.join("Interface").join("AddOns").join("Sagestone");
+        let folder = addon_folder(&forever, "Sagestone");
         for (name, _) in ADDON {
             let _ = std::fs::remove_file(folder.join(name));
         }
@@ -121,13 +138,27 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
-/// "missing", "signed out" or "ready"
-pub fn claude_state() -> &'static str {
-    let Some(exe) = claude::find() else { return "missing" };
-    let Ok(out) = quiet(exe).args(["auth", "status"]).output() else { return "missing" };
+/// How Claude Code is doing, as far as the app knows.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Claude {
+    #[default]
+    Checking,
+    Missing,
+    Installing,
+    SignedOut,
+    SigningIn,
+    Ready,
+    Testing,
+    Works,
+}
+
+/// Finds out whether Claude Code is missing, signed out or ready.
+pub fn claude_state() -> Claude {
+    let Some(exe) = claude::find() else { return Claude::Missing };
+    let Ok(out) = quiet(exe).args(["auth", "status"]).output() else { return Claude::Missing };
     match serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-        Ok(v) if v["loggedIn"].as_bool() != Some(true) => "signed out",
-        _ => "ready", // unclear: let the first question show any problem
+        Ok(v) if v["loggedIn"].as_bool() != Some(true) => Claude::SignedOut,
+        _ => Claude::Ready, // unclear: let the first question show any problem
     }
 }
 
@@ -170,7 +201,7 @@ pub fn sign_in() -> Result<(), String> {
         command.creation_flags(0x0000_0010); // its own console
     }
     command.args(["auth", "login", "--claudeai"]).env_remove("ANTHROPIC_API_KEY").status().map_err(|e| e.to_string())?;
-    if claude_state() == "ready" { Ok(()) } else { Err("Not signed in yet.".into()) }
+    if claude_state() == Claude::Ready { Ok(()) } else { Err("Not signed in yet.".into()) }
 }
 
 #[cfg(test)]
@@ -186,13 +217,27 @@ mod tests {
         assert_eq!(forever_folder(&forever.join("Interface")), Some(forever.clone()));
         assert_eq!(forever_folder(&base), None);
         let first = install_into(&forever);
-        assert!(first.installed && first.then == "restart", "{first:?}");
-        assert_eq!(install_into(&forever).then, "");
-        let lua = forever.join("Interface/AddOns/Sagestone/Sagestone.lua");
+        assert!(first.installed && first.then == Then::SetUp, "{first:?}");
+        assert_eq!(install_into(&forever).then, Then::Nothing);
+        let lua = addon_folder(&forever, "Sagestone").join("Question.lua");
         std::fs::write(&lua, "old").unwrap();
-        assert_eq!(install_into(&forever).then, "reload");
-        assert!(std::fs::read_to_string(lua).unwrap().contains("WOWASK"));
+        assert_eq!(install_into(&forever).then, Then::Reload);
+        assert!(std::fs::read_to_string(&lua).unwrap().contains("WOWASK"));
+        // An update that adds a file.
+        std::fs::remove_file(lua).unwrap();
+        std::fs::write(addon_folder(&forever, "Sagestone").join("Sagestone.toc"), "old").unwrap();
+        assert_eq!(install_into(&forever).then, Then::Restart);
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn brings_every_file_of_the_addon() {
+        let toc = String::from_utf8_lossy(ADDON[0].1);
+        let listed: Vec<_> = toc.lines().filter(|l| l.ends_with(".lua")).collect();
+        let brought: Vec<_> = ADDON.iter().map(|(name, _)| *name).filter(|name| name.ends_with(".lua")).collect();
+        assert_eq!(listed, brought);
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../addon/Sagestone");
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), ADDON.len());
     }
 
     #[test]

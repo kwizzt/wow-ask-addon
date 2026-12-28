@@ -1,0 +1,7 @@
+[[WOWASK:v1:1700000000001:135:18b9]]
+Question: Where do I find Purple Lotus?
+
+Character: level 60 Human Paladin
+Professions: Blacksmithing 300
+Equipment set "Ret": Ret Helm
+[[/WOWASK]]

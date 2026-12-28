@@ -25,6 +25,12 @@ impl Curve {
     }
 }
 
+/// Goes from 0 to 1 and back once a second.
+pub fn breath(now: f64) -> f64 {
+    let part = (now / 1000.0).rem_euclid(1.0) * 2.0;
+    IN_OUT.at(if part < 1.0 { part } else { 2.0 - part })
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Anim {
     from: f64,

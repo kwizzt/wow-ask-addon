@@ -1,5 +1,6 @@
 //! Moves what versions before 0.17.0 kept under the app's first name. Nothing else needs this file: it can go,
 //! with its two calls, "RenamedFrom" in the installer and moveKeys in the addon, once nobody updates from those.
+use crate::setup::{addon_folder, WOW_FOLDER};
 use crate::store;
 
 use std::path::Path;
@@ -15,7 +16,7 @@ pub fn move_settings() {
 
 /// Takes over the settings from the old folder, unless there are newer ones already.
 fn take_over(old: &Path, new: &Path) {
-    for name in ["settings.json", "wow-folder.txt"] {
+    for name in [store::FILE, WOW_FOLDER] {
         let (from, to) = (old.join(name), new.join(name));
         if !from.is_file() {
             continue;
@@ -41,7 +42,7 @@ pub fn move_addon(forever: &Path) -> String {
 
 /// Takes away the addon under its old name. False if it is still there, where WoW would load both.
 fn remove_old_addon(forever: &Path) -> bool {
-    let folder = forever.join("Interface").join("AddOns").join("AskClaude");
+    let folder = addon_folder(forever, "AskClaude");
     for name in FILES {
         let _ = std::fs::remove_file(folder.join(name));
     }

@@ -233,10 +233,6 @@ impl Field {
 mod tests {
     use super::*;
 
-    const NONE: Held = Held { ctrl: false, shift: false, alt: false };
-    const CTRL: Held = Held { ctrl: true, shift: false, alt: false };
-    const SHIFT: Held = Held { ctrl: false, shift: true, alt: false };
-
     #[test]
     fn types_like_any_other_field() {
         let mut fonts = Fonts::new(1.0).unwrap();
@@ -244,27 +240,27 @@ mod tests {
         for letter in "Is it worth 40g?".chars() {
             f.insert(&letter.to_string(), true);
         }
-        f.key(fonts, Key::Left, CTRL);
-        f.key(fonts, Key::Left, CTRL);
+        f.key(fonts, Key::Left, Held::CTRL);
+        f.key(fonts, Key::Left, Held::CTRL);
         f.insert("really ", false);
         assert_eq!(f.words(), "Is it worth really 40g?");
-        f.key(fonts, Key::Back, CTRL);
+        f.key(fonts, Key::Back, Held::CTRL);
         assert_eq!(f.words(), "Is it worth 40g?");
-        f.key(fonts, Key::Letter('Z'), CTRL);
-        f.key(fonts, Key::Letter('Z'), CTRL);
+        f.key(fonts, Key::Letter('Z'), Held::CTRL);
+        f.key(fonts, Key::Letter('Z'), Held::CTRL);
         assert_eq!(f.words(), "Is it worth 40g?");
-        f.key(fonts, Key::Letter('Z'), CTRL);
+        f.key(fonts, Key::Letter('Z'), Held::CTRL);
         assert_eq!(f.words(), "");
-        f.key(fonts, Key::Letter('Y'), CTRL);
+        f.key(fonts, Key::Letter('Y'), Held::CTRL);
         assert_eq!(f.words(), "Is it worth 40g?");
-        f.key(fonts, Key::Home, NONE);
-        f.key(fonts, Key::Right, SHIFT);
-        f.key(fonts, Key::Right, SHIFT);
-        assert_eq!(f.key(fonts, Key::Letter('X'), CTRL), Wish::Copy("Is".into()));
-        f.key(fonts, Key::Delete, NONE);
+        f.key(fonts, Key::Home, Held::NONE);
+        f.key(fonts, Key::Right, Held::SHIFT);
+        f.key(fonts, Key::Right, Held::SHIFT);
+        assert_eq!(f.key(fonts, Key::Letter('X'), Held::CTRL), Wish::Copy("Is".into()));
+        f.key(fonts, Key::Delete, Held::NONE);
         assert_eq!(f.words(), "it worth 40g?");
-        assert_eq!(f.key(fonts, Key::Letter('V'), CTRL), Wish::Paste);
-        f.key(fonts, Key::Letter('A'), CTRL);
+        assert_eq!(f.key(fonts, Key::Letter('V'), Held::CTRL), Wish::Paste);
+        f.key(fonts, Key::Letter('A'), Held::CTRL);
         f.insert("two\r\nlines\u{7}", false);
         assert_eq!(f.words(), "two lines");
     }
@@ -274,14 +270,14 @@ mod tests {
         let mut fonts = Fonts::new(1.0).unwrap();
         let (f, fonts) = (&mut Field::default(), &mut fonts);
         f.insert("a\u{1F600}b", false);
-        f.key(fonts, Key::Left, NONE);
-        f.key(fonts, Key::Left, NONE);
+        f.key(fonts, Key::Left, Held::NONE);
+        f.key(fonts, Key::Left, Held::NONE);
         f.insert("x", false);
         assert_eq!(f.words(), "ax\u{1F600}b");
-        f.key(fonts, Key::Delete, NONE);
+        f.key(fonts, Key::Delete, Held::NONE);
         assert_eq!(f.words(), "axb");
         f.insert("\u{1F600}", false);
-        f.key(fonts, Key::Back, NONE);
+        f.key(fonts, Key::Back, Held::NONE);
         assert_eq!(f.words(), "axb");
     }
 
@@ -293,12 +289,12 @@ mod tests {
         let width = |fonts: &mut Fonts, s: &str| fonts.text(s, fonts.theme.body, None).width;
         let x = width(fonts, "one tw");
         f.press(fonts, x, 2, false);
-        assert_eq!(f.key(fonts, Key::Letter('C'), CTRL), Wish::Copy("two".into()));
+        assert_eq!(f.key(fonts, Key::Letter('C'), Held::CTRL), Wish::Copy("two".into()));
         let x = width(fonts, "one");
         f.press(fonts, 0.0, 1, false);
         f.drag(fonts, x);
-        assert_eq!(f.key(fonts, Key::Letter('C'), CTRL), Wish::Copy("one".into()));
+        assert_eq!(f.key(fonts, Key::Letter('C'), Held::CTRL), Wish::Copy("one".into()));
         f.press(fonts, 0.0, 3, false);
-        assert_eq!(f.key(fonts, Key::Letter('C'), CTRL), Wish::Copy("one two three".into()));
+        assert_eq!(f.key(fonts, Key::Letter('C'), Held::CTRL), Wish::Copy("one two three".into()));
     }
 }

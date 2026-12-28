@@ -161,6 +161,7 @@ impl std::hash::Hasher for Quick {
 
 type GlyphKey = (usize, u32, u16, u8, bool);
 type TextKey = (String, u64, bool, u64, u64, bool);
+type FormatKey = (u64, bool, u64, u64, bool);
 
 /// A family of letters, from Windows or from a theme.
 #[derive(Clone)]
@@ -176,7 +177,7 @@ pub struct Fonts {
     reading: Family,
     fancy: Family,
     pub scale: f64,
-    formats: HashMap<(u64, bool, u64, u64, bool), (IDWriteTextFormat, f64)>,
+    formats: HashMap<FormatKey, (IDWriteTextFormat, f64)>,
     texts: HashMap<TextKey, (Rc<Text>, bool)>, // whether it was used lately
     masks: HashMap<GlyphKey, Mask, std::hash::BuildHasherDefault<Quick>>,
     faces: HashMap<usize, IDWriteFontFace>, // kept, so an address always means the same font
@@ -398,7 +399,7 @@ impl Fonts {
                         for (under, parts_of) in line.iter_mut().zip(row.chunks_exact(3)) {
                             let mut out = 0xFF00_0000;
                             for (i, shift) in [16, 8, 0].into_iter().enumerate() {
-                                let a = table[parts_of[i] as usize] as u32 * strength >> 8;
+                                let a = (table[parts_of[i] as usize] as u32 * strength) >> 8;
                                 out |= ((parts[i] * a + (*under >> shift & 255) * (255 - a) + 127) / 255) << shift;
                             }
                             *under = out;
@@ -406,7 +407,7 @@ impl Fonts {
                     } else {
                         for (under, v) in line.iter_mut().zip(row) {
                             if *v > 0 {
-                                *under = over(*under, parts, (table[*v as usize] as u32 * strength >> 8).min(255));
+                                *under = over(*under, parts, ((table[*v as usize] as u32 * strength) >> 8).min(255));
                             }
                         }
                     }

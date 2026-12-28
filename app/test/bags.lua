@@ -1,16 +1,20 @@
--- Runs the real addon in a pretend game: where bags come from, and what the cleanup list says.
+-- Runs the real addon in a pretend game: where bags come from, what the cleanup list says, and what gets copied.
 -- lua5.1 app/test/bags.lua
-local M = {}
-local all, now = {}, 0
-local function new(kind, name, parent)
+
+---------------------------------------------------------------------------
+-- The game's frames, as far as the addon uses them
+---------------------------------------------------------------------------
+local M = {} -- their methods
+local all = {} -- everything ever made, in order
+local function new(kind, parent)
 	local o = {kind = kind, parent = parent, children = {}, shown = true, text = "", scripts = {}, w = 20, h = 12, level = 1, left = 500, top = 500, events = {}}
 	all[#all + 1] = o
-	if parent and parent.children then table.insert(parent.children, o) end
+	if parent then table.insert(parent.children, o) end
 	return setmetatable(o, {__index = function(_, k)
 		if M[k] then return M[k] end
 		-- Methods nobody checks do nothing, but unknown fields stay nil, as in the game.
-		if type(k) == "string" and (k:match("^Set%u") or k:match("^Unregister%u") or k:match("^Register%u") or k:match("^Enable%u") or k:match("^Add%u") or k:match("^Clear%u") or k:match("^Highlight%u")) then
-			return function() end
+		for _, start in ipairs({"Set", "Unregister", "Register", "Enable", "Add", "Clear", "Highlight", "Start"}) do
+			if type(k) == "string" and k:match("^" .. start .. "%u") then return function() end end
 		end
 	end})
 end
@@ -45,30 +49,33 @@ function M:IsObjectType(k) return self.kind == k or k == "Button" and self.kind 
 function M:GetID() return self.id or 0 end
 function M:SetEnabled(on) self.enabled = on end
 function M:SetAlpha(a) self.alpha = a end
-function M:CreateFontString() local t = new("fs") t.parent = self return t end
-function M:CreateTexture() return new("tex") end
-function M:SetFocus() end
+local function newPart(kind) return function(self) local part = new(kind) part.parent = self return part end end
+M.CreateFontString, M.CreateTexture = newPart("fs"), newPart("tex")
 function M:SetupMenu(f) self.menu = f end
-function M:StartMoving() end
-function M:SetCursorPosition() end
 function M:SetTexture(t) self.texture = t end
 function M:NumLines() return 0 end
 function CreateFrame(kind, name, parent, template)
-	assert(kind ~= "CheckButton" or parent)
-	local f = new(kind, name, parent)
+	local f = new(kind, parent)
 	if name then _G[name] = f end
 	f.template = template
 	return f
 end
 
+-- The first one that passes the test, or all of them.
+local function find(test) for _, f in ipairs(all) do if test(f) then return f end end end
+local function findAll(test) local out = {} for _, f in ipairs(all) do if test(f) then out[#out + 1] = f end end return out end
+
+---------------------------------------------------------------------------
+-- The rest of the game
+---------------------------------------------------------------------------
 UIParent, GameTooltip, ItemRefTooltip = new("ui"), new("tip"), new("tip")
 GameTooltip.shown, ItemRefTooltip.shown = false, false
 UIErrorsFrame = {AddMessage = function(_, t) error("the addon complained: " .. t) end}
 UISpecialFrames, tinsert, SOUNDKIT, SlashCmdList = {}, table.insert, {}, {}
 PlaySound, hooksecurefunc = function() end, function() end
-time, GetTime = os.time, os.clock
+time, GetTime = function() return 1700000000 end, os.clock
 debugprofilestop = function() return os.clock() * 1000 end
-local later = {}
+local later, now = {}, 0
 C_Timer = {After = function(delay, f) later[#later + 1] = {now + delay, f} end}
 local function run(seconds)
 	local stop = now + seconds
@@ -83,7 +90,6 @@ local function run(seconds)
 end
 InCombatLockdown = function() return false end
 EventRegistry = {RegisterCallback = function() end}
-MenuUtil = nil
 LOCALIZED_CLASS_NAMES_MALE = {MAGE = "Mage", DRUID = "Druid", PALADIN = "Paladin"}
 ITEM_SPELL_KNOWN = "Already known"
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
@@ -98,6 +104,16 @@ GetProfessionInfo = function(i)
 	return "Fishing", 1, 10, 300, 1, 1, 356
 end
 
+-- Two keys from before the addon was renamed, and one you set since.
+local binds, saves = {["CTRL-X"] = "ASKCLAUDE_HOVER", ["ALT-Q"] = "ASKCLAUDE_OPEN", ["ALT-W"] = "SAGESTONE_OPEN"}, 0
+function GetBindingKey(what) for key, name in pairs(binds) do if name == what then return key end end end
+function SetBinding(key, what) binds[key] = what return true end
+function GetCurrentBindingSet() return 1 end
+function SaveBindings() saves = saves + 1 end
+
+---------------------------------------------------------------------------
+-- Items, quests and recipes
+---------------------------------------------------------------------------
 -- id = {name, quality, class, equip slot, item level, needed level, price, subtype}
 local ITEMS = {
 	[6948] = {"Hearthstone", 1, 15, "", 1, 0, 0},
@@ -175,17 +191,21 @@ LibQuestieDB = {
 	Quest = {GetAllIds = function() return {501, 502} end, Get = function(id, key) return QUESTS[id] and QUESTS[id][key] end},
 	Item = {Get = function() end}, Npc = {Get = function() end}, Object = {Get = function() end}, Enum = {},
 }
-local RECIPES = {[900] = {name = "Boots", learned = true, uses = 4}, [901] = {name = "Later", learned = false, uses = 5}}
+local RECIPES = {[900] = {name = "Boots", learned = true, uses = {{4, 2}}}, [901] = {name = "Later", learned = false, uses = {{5, 2}}}}
 C_TradeSkillUI = {
 	GetFilteredRecipeIDs = function() return {900, 901} end,
 	GetBaseProfessionInfo = function() return {professionName = "Blacksmithing"} end,
 	GetRecipeInfo = function(id) return RECIPES[id] end,
 	GetRecipeSchematic = function(id)
-		return {name = RECIPES[id].name, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {{reagents = {{itemID = RECIPES[id].uses}}, quantityRequired = 2, reagentType = 1}}}
+		local recipe, slots = RECIPES[id], {}
+		for i, use in ipairs(recipe.uses) do slots[i] = {reagents = {{itemID = use[1]}}, quantityRequired = use[2], reagentType = 1} end
+		return {name = recipe.name, icon = recipe.icon, outputItemID = recipe.makes, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = slots}
 	end,
 }
 
--- Three bag windows.
+---------------------------------------------------------------------------
+-- Three bag windows
+---------------------------------------------------------------------------
 local function itemButton(parent, bag, slot, extra)
 	local b = CreateFrame("ItemButton", nil, parent)
 	b.id = slot
@@ -230,12 +250,16 @@ local function loadBagnon()
 	itemButton(bagnonWindow, nil, 6, {bag = 0, info = {itemID = 5}, IsCached = function() return false end})
 end
 
+---------------------------------------------------------------------------
+-- Running it, once for each kind of bags
+---------------------------------------------------------------------------
 local failures = 0
 local function check(name, ok, got) print((ok and "ok    " or "FAILED ") .. name .. (ok and "" or ": " .. tostring(got))) if not ok then failures = failures + 1 end end
+local function has(text, part) return text:find(part, 1, true) ~= nil end
 
 local which = arg[1]
 if not which then
-	for _, w in ipairs({"baganator", "bagnon", "both", "none", "prices"}) do
+	for _, w in ipairs({"baganator", "bagnon", "both", "none", "prices", "restart"}) do
 		print("-- " .. w)
 		if os.execute("lua5.1 " .. arg[0] .. " " .. w) ~= 0 then failures = failures + 1 end
 	end
@@ -257,23 +281,74 @@ end
 if which == "prices" then loadPrices() end
 if which == "baganator" or which == "both" then loadBaganator() end
 if which == "bagnon" or which == "both" then loadBagnon() end
-dofile((arg[0]:gsub("app/test/bags%.lua$", "")) .. "addon/Sagestone/Sagestone.lua")
-for _, f in ipairs(all) do if f.events.ADDON_LOADED then f.scripts.OnEvent(f, "ADDON_LOADED", "Sagestone") end end
-local first = {}
-for _, l in ipairs(later) do if l[1] == now + 3 then first[1] = l end end
-local function fire(event) for _, f in ipairs(all) do if f.events[event] then f.scripts.OnEvent(f, event) end end end
 
--- What a question would carry: the storage text is what Claude gets.
-local copied
+-- The addon's files, in the order the game loads them.
+local ROOT = arg[0]:gsub("app/test/bags%.lua$", "")
+local FOLDER = ROOT .. "addon/Sagestone/"
+local files = {}
+for line in io.lines(FOLDER .. "Sagestone.toc") do files[#files + 1] = line:match("^[^#].-%.lua") end
+
+if which == "restart" then
+	-- After an update that adds files, a /reload leaves those out.
+	local function saidWithout(isMissing)
+		local ns, said, kept = {}, nil, print
+		print = function(text) said = text end
+		for _, file in ipairs(files) do if not isMissing(file) then pcall(assert(loadfile(FOLDER .. file)), "Sagestone", ns) end end
+		print = kept
+		return said or ""
+	end
+	for i = 1, #files - 1 do
+		local missing = files[i]
+		local said = saidWithout(function(file) return file == missing end)
+		check("without " .. missing .. " it asks for a restart", has(said, "Restart WoW"), said)
+	end
+	local alone = saidWithout(function(file) return file ~= files[#files] end)
+	check("and with only the last file", has(alone, "Restart WoW"), alone)
+	local said, kept = nil, print
+	print = function(text) said = text end
+	Sagestone_AskHovered()
+	print = kept
+	check("your keys say so too", has(said or "", "Restart WoW"), said)
+	check("and doesn't start", not find(function(f) return f.events.ADDON_LOADED end), "")
+	os.exit(failures == 0 and 0 or 1)
+end
+
+-- A file can only take what an earlier one has put in the table they share.
+local ns = setmetatable({}, {__index = function(_, name) error("nothing is called ns." .. tostring(name) .. " here", 2) end})
+for _, file in ipairs(files) do assert(loadfile(FOLDER .. file))("Sagestone", ns) end
+local function fire(event, ...) for _, f in ipairs(all) do if f.events[event] then f.scripts.OnEvent(f, event, ...) end end end
+fire("ADDON_LOADED", "Sagestone")
+
+---------------------------------------------------------------------------
+-- What you'd do in the game
+---------------------------------------------------------------------------
+IsShiftKeyDown = function() end
+
+local function click(f, which) f.scripts.OnClick(f, which) end
+local function visibleText()
+	local out = {}
+	for _, f in ipairs(findAll(function(f) return f.kind == "fs" and f:IsVisible() end)) do out[#out + 1] = f.text end
+	return table.concat(out, "\n")
+end
+-- What Ctrl+C would copy.
+local function copied()
+	local box = find(function(f) return f.kind == "EditBox" and f:IsVisible() and f.text:find("^%[%[WOWASK") end)
+	return box and box.text or ""
+end
+local function typingBox() return find(function(f) return f.kind == "EditBox" and f.scripts.OnEnterPressed and f.template ~= "InputBoxTemplate" end) end
+local function ask(text)
+	Sagestone_Open()
+	typingBox():SetText(text)
+	typingBox().scripts.OnEnterPressed(typingBox())
+	return copied()
+end
+-- What a question carries about your bags and banks.
 local function storageText()
 	SagestoneDB.storage = true
-	Sagestone_Open()
-	for _, f in ipairs(all) do if f.kind == "EditBox" and f.scripts.OnEnterPressed and f:IsVisible() then f.text = "Where is my lotus?" IsShiftKeyDown = function() end f.scripts.OnEnterPressed(f) break end end
-	for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("^%[%[WOWASK") then copied = f.text end end
-	for _, f in ipairs(all) do if f == SagestoneFrame then f:Hide() end end
-	return copied or ""
+	local text = ask("Where is my lotus?")
+	SagestoneFrame:Hide()
+	return text
 end
-local function has(text, part) return text:find(part, 1, true) ~= nil end
 
 -- Picks an entry in the Options menu, and says which ones could be picked.
 local function choose(name)
@@ -284,10 +359,25 @@ local function choose(name)
 		if name and text:find(name, 1, true) == 1 then pick() picked = isOn() end
 		return {SetEnabled = function(_, on) offered[text] = on end}
 	end
-	for _, f in ipairs(all) do if f.menu then f.menu(f, root) end end
+	find(function(f) return f.menu end):menu(root)
 	return picked, offered
 end
 
+---------------------------------------------------------------------------
+-- The block for the app, which app/src/protocol.rs reads from the same file
+---------------------------------------------------------------------------
+if which == "none" then
+	local file = assert(io.open(ROOT .. "app/test/question.txt", "rb"))
+	local expected = file:read("*a")
+	file:close()
+	local text = ask("Where do I find Purple Lotus?")
+	check("a question is copied exactly as the app expects it", text == expected, text)
+	SagestoneFrame:Hide()
+end
+
+---------------------------------------------------------------------------
+-- Where bags come from
+---------------------------------------------------------------------------
 local text = storageText()
 if which == "baganator" or which == "both" then
 	check("Baganator's data is used first", has(text, "Bags of Anna Bright (this character): Purple Lotus x40") and has(text, "Bags of Cleo (Druid alt): Purple Lotus x3"), text)
@@ -316,14 +406,16 @@ elseif which == "none" or which == "prices" then
 	check("own bags without any bag addon", has(text, "Bags of Anna Bright (this character): Broken Tooth x5") and has(text, "unknown without Baganator or Bagnon") and not has(text, "Bank of"), text)
 end
 
--- The button.
-local function sagestone(parent) for _, c in ipairs(parent.children) do if c.kind == "Button" and c.scripts.OnClick and c.scripts.OnEnter and c.w <= 20 and c.scripts.OnLeave then return c end end end
+---------------------------------------------------------------------------
+-- The button in the bag window
+---------------------------------------------------------------------------
+local function cleanupButton(parent) for _, c in ipairs(parent.children) do if c.kind == "Button" and c.scripts.OnClick and c.scripts.OnEnter and c.w <= 20 then return c end end end
 local window, button
 if which == "baganator" or which == "both" then
 	listener({regionType = "ButtonFrame", region = bagWindow, tags = {"backpack"}})
 	bagWindow:Show()
 	run(1)
-	window, button = bagWindow, sagestone(bagWindow)
+	window, button = bagWindow, cleanupButton(bagWindow)
 	check("button left of Sort and Transfer", button and button.point and button.point[2] == transfer, button and button.point and button.point[2])
 elseif which == "bagnon" then
 	window = bagnonWindow
@@ -333,23 +425,34 @@ elseif which == "bagnon" then
 else
 	window = ContainerFrameCombinedBags
 	window:Show()
-	button = sagestone(BagItemAutoSortButton)
+	button = cleanupButton(BagItemAutoSortButton)
 	check("button with the game's own bags", button ~= nil, button)
 end
 
+---------------------------------------------------------------------------
+-- The cleanup list
+---------------------------------------------------------------------------
+local function rowOf(id) return find(function(f) return f.item and f.why and f:IsVisible() and f.item.id == id end) end
+-- {[item ID] = {group, why, name}} for every row you can see
 local function list()
 	local found = {}
-	for _, f in ipairs(all) do if f.item and f.why and f:IsVisible() then found[f.item.id] = {f.item.group, f.why.text, f.name.text} end end
+	for _, f in ipairs(findAll(function(f) return f.item and f.why and f:IsVisible() end)) do found[f.item.id] = {f.item.group, f.why.text, f.name.text} end
 	return found
 end
-local function openKeep() for _, f in ipairs(all) do if f.key == "keep" and f.sign then f.scripts.OnClick(f) end end end
+local function headTexts()
+	local out = {}
+	for _, f in ipairs(findAll(function(f) return f.key and f.sign and f:IsVisible() end)) do out[#out + 1] = f.text.text end
+	return table.concat(out, "\n")
+end
 
-button.scripts.OnClick(button, "LeftButton")
+click(button, "LeftButton")
 check("the list opens", SagestoneCleanup and SagestoneCleanup:IsVisible(), "")
 check("keep starts closed", list()[6948] == nil, "")
-local early = list()
-if which ~= "bagnon" then check("nothing is called safe to destroy before the quests are read", early[2][1] == "ask", early[2][1]) end
-openKeep()
+if which ~= "bagnon" then
+	local early = list()[2][1]
+	check("nothing is called safe to destroy before the quests are read", early == "ask", early)
+end
+click(find(function(f) return f.key == "keep" and f.sign end))
 run(30)
 SagestoneCleanup.scripts.OnUpdate(SagestoneCleanup, 1)
 local l = list()
@@ -357,53 +460,44 @@ check("asks you to open an unread profession", l[4][1] == "ask" and has(l[4][2],
 fire("TRADE_SKILL_LIST_UPDATE")
 run(2)
 fire("BAG_UPDATE_DELAYED")
-l = list()
+
 if which == "prices" then
-	local function shown(id) for _, f in ipairs(all) do if f.item and f.total and f:IsVisible() and f.item.id == id then return f.total.text, f.item.price end end end
-	check("a stack's value", shown(5) == "120g" and has(select(2, shown(5)), "about 3g each (Auctionator, seen 3 days ago)"), tostring(shown(5)) .. " " .. tostring(select(2, shown(5))))
-	check("TSM fills in what Auctionator doesn't know", shown(6) == "99g" and has(select(2, shown(6)), "(TradeSkillMaster)"), shown(6))
+	local function worth(id) local row = rowOf(id) return row.total.text, row.item.price end
+	l = list()
+	check("a stack's value", worth(5) == "120g" and has(select(2, worth(5)), "about 3g each (Auctionator, seen 3 days ago)"), tostring(worth(5)) .. " " .. tostring(select(2, worth(5))))
+	check("TSM fills in what Auctionator doesn't know", worth(6) == "99g" and has(select(2, worth(6)), "(TradeSkillMaster)"), worth(6))
 	check("not worth the auction house", l[8][1] == "sell" and l[8][2] == "Vendors pay about as much", l[8][1] .. " " .. l[8][2])
 	check("worth more than a vendor pays", l[11][1] == "auction" and has(l[11][2], "worth more here"), l[11][1] .. " " .. l[11][2])
-	check("soulbound things have no price", shown(9) == "1s" and select(2, shown(9)) == nil, shown(9))
-	local heads = ""
-	for _, f in ipairs(all) do if f.key and f.sign and f:IsVisible() then heads = heads .. f.text.text .. "\n" end end
-	check("each group's total", has(heads, "Try the auction house (5): about 223g"), heads)
+	check("soulbound things have no price", worth(9) == "1s" and select(2, worth(9)) == nil, worth(9))
+	check("each group's total", has(headTexts(), "Try the auction house (5): about 223g"), headTexts())
 	check("TSM alone can be picked", choose("TradeSkillMaster"), "")
 	fire("BAG_UPDATE_DELAYED")
-	check("and is used alone", shown(5) == "160g" and list()[8][1] == "auction", shown(5))
+	check("and is used alone", worth(5) == "160g" and list()[8][1] == "auction", worth(5))
 	check("prices can be turned off", choose("Don't use prices"), "")
 	fire("BAG_UPDATE_DELAYED")
-	check("then nothing changes places", shown(5) == "" and list()[8][1] == "auction", shown(5))
+	check("then nothing changes places", worth(5) == "" and list()[8][1] == "auction", worth(5))
 	check("automatic again", choose("Automatic: Auctionator, then TradeSkillMaster"), "")
 
-	-- Crafting: 20 of a thing that needs 2 bars and 1 lotus each, with 20 bars and 40 lotus here.
-	RECIPES[902] = {name = "Elixir", learned = true, uses = 4}
+	-- Crafting: 20 of a thing that needs 2 bars, 3 lotus and a vial each, with 47 lotus here and in the bank.
 	ITEMS[20] = {"Elixir", 1, 0, "", 50, 40, 10}
-	local simple = C_TradeSkillUI.GetRecipeSchematic
-	C_TradeSkillUI.GetRecipeSchematic = function(id)
-		if id ~= 902 then return simple(id) end
-		local function slot(item, n) return {reagents = {{itemID = item}}, quantityRequired = n, reagentType = 1} end
-		return {name = "Elixir", icon = 0, outputItemID = 20, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {slot(4, 2), slot(5, 3), slot(8925, 1)}}
-	end
+	RECIPES[902] = {name = "Elixir", learned = true, icon = 0, makes = 20, uses = {{4, 2}, {5, 3}, {8925, 1}}}
 	SagestoneCleanup:Hide()
 	local row = CreateFrame("Button", nil, UIParent)
 	row.GetElementData = function() return {recipeInfo = {recipeID = 902}} end
 	GetMouseFoci = function() return {row} end
 	Sagestone_AskHovered()
-	for _, f in ipairs(all) do if f.kind == "EditBox" and f.template == "InputBoxTemplate" then f:SetText("20") end end
-	local words = {}
-	for _, f in ipairs(all) do if f.kind == "fs" and f:IsVisible() then words[#words + 1] = f.text end end
-	words = table.concat(words, "\n")
+	find(function(f) return f.template == "InputBoxTemplate" end):SetText("20")
+	local words = visibleText()
 	check("what crafting costs", has(words, "Missing materials: about 41g, plus what vendors sell. Buying all 20 finished: about 400g. Crafting is cheaper."), words)
 	check("and how old that is", has(words, "Prices from Auctionator, the oldest seen 3 days ago."), words)
 	check("what each material costs", has(words, "7 from your bank; about 39g to buy"), words)
-	local big
-	for _, f in ipairs(all) do if f.texture and f.w == 38 and f:IsVisible() then big = f.texture end end
-	check("the icon of what you're making", big == 1, big)
+	local icon = find(function(f) return f.texture and f.w == 38 and f:IsVisible() end)
+	check("the icon of what you're making", icon and icon.texture == 1, icon and icon.texture)
 	SagestoneFrame:Hide()
 	Sagestone_CleanUp()
-	l = list()
 end
+
+l = list()
 local expected = {
 	[6948] = "keep", [1] = "sell", [2] = "destroy", [3] = "keep", [4] = "keep", [5] = "auction", [6] = "auction", [7] = "keep", [8] = "auction",
 	[9] = "sell", [10] = "ask", [11] = "sell", [12] = "keep", [13] = "auction", [14] = "auction", [15] = "keep", [16] = "ask", [17] = "destroy", [18] = "ask", [19] = "keep",
@@ -414,70 +508,45 @@ for id, group in pairs(expected) do
 end
 if which == "none" then for id in pairs(expected) do print(string.format("      %-9s %-28s %s", l[id][1], l[id][3], l[id][2])) end end
 check("stacks are one row", has(l[5][3], "x40 (2 slots)"), l[5][3])
-local summary
-for _, f in ipairs(all) do if f.kind == "fs" and f:IsVisible() and f.text:find("to free") then summary = f.text end end
-check("counts slots", summary == "11 slots to free.", summary)
+check("counts slots", has(visibleText(), "11 slots to free."), visibleText())
 
-local function marked() local n, alpha = 0, nil for _, f in ipairs(all) do if f.sides and f:IsVisible() then n, alpha = n + 1, f.alpha end end return n, alpha end
+local function borders() return findAll(function(f) return f.sides and f:IsVisible() end) end
 if window ~= ContainerFrameCombinedBags then
-	check("only your own items get a border", marked() == 1, marked())
-	for _, f in ipairs(all) do if f.item and f.why and f:IsVisible() and f.item.id == 9 then f.scripts.OnEnter(f) end end
-	check("pointing at a row dims the others", select(2, marked()) < 1, select(2, marked()))
+	check("only your own items get a border", #borders() == 1, #borders())
+	local row = rowOf(9)
+	row.scripts.OnEnter(row)
+	check("pointing at a row dims the others", borders()[1].alpha < 1, borders()[1].alpha)
 end
 
-for _, f in ipairs(all) do if f.kind == "Button" and type(f.text) == "string" and f.text:find("^Ask Sagestone about") and f:IsVisible() then f.scripts.OnClick(f) end end
-for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("What should I do with these 3 items from my bags?", 1, true) then copied = f.text end end
-check("asks about every unclear item", has(copied, "Close Helm") and has(copied, "Odd Trinket") and has(copied, "Unknown Orb") and not has(copied, "ID 1,"), copied)
-check("and sends finished quests for the unknown one", has(copied, "every quest I have completed: 501"), copied)
+click(find(function(f) return f.kind == "Button" and type(f.text) == "string" and f.text:find("^Ask Sagestone about") and f:IsVisible() end))
+text = copied()
+check("asks about every unclear item", has(text, "What should I do with these 3 items from my bags?") and has(text, "Close Helm") and has(text, "Odd Trinket") and has(text, "Unknown Orb") and not has(text, "ID 1,"), text)
+check("and sends finished quests for the unknown one", has(text, "every quest I have completed: 501"), text)
 
-do
-	local send, edit
-	for _, f in ipairs(all) do
-		if f.kind == "Button" and f.text == "Send" then send = f end
-	end
-	-- What is copied for Claude is in a box of its own, so find the one you type in by what it does.
-	for _, f in ipairs(all) do
-		if f.kind == "EditBox" and f.scripts.OnTextChanged and f.scripts.OnEnterPressed then
-			local was = f.text
-			f:SetText("why?")
-			local with = send.enabled
-			f:SetText(" \n ")
-			if with ~= send.enabled then edit = f end
-			f:SetText(was)
-		end
-	end
-	edit:SetText("why?")
-	local with = send.enabled
-	edit:SetText("")
-	local without = send.enabled
-	edit:SetText("  ")
-	check("Send is off until there's something to send", with == true and without == false and send.enabled == false, tostring(with) .. tostring(without))
-	local function asks(text)
-		edit:SetText(text)
-		send.scripts.OnClick(send)
-		for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("[[WOWASK", 1, true) and has(f.text, "Linked quest") then return f.text end end
-	end
-	local body = asks("|Hquest:511:24|h[The Middle]|h what is the whole chain?") or ""
-	check("a quest's chain comes with levels", has(body, "1. The Start, level 20, I have NOT done it yet\n2. The Middle, level 24, I have NOT done it yet (the linked quest)\n3. The End, I have NOT"), body)
-	check("and ends", not has(body, "\n4. "), body)
-	body = asks("|Hquest:501:24|h[Letter Home]|h and this?") or ""
-	check("a quest on its own has none", has(body, "Letter Home") and not has(body, "Quest chain"), body)
-	edit:SetText("")
-end
+---------------------------------------------------------------------------
+-- Typing a question
+---------------------------------------------------------------------------
+local send = find(function(f) return f.kind == "Button" and f.text == "Send" end)
+local function canSend(words) typingBox():SetText(words) return send.enabled end
+check("Send is off until there's something to send", canSend("why?") == true and canSend("") == false and canSend("  ") == false, tostring(send.enabled))
+text = ask("|Hquest:511:24|h[The Middle]|h what is the whole chain?")
+check("a quest's chain comes with levels", has(text, "1. The Start, level 20, I have NOT done it yet\n2. The Middle, level 24, I have NOT done it yet (the linked quest)\n3. The End, I have NOT"), text)
+check("and ends", not has(text, "\n4. "), text)
+text = ask("|Hquest:501:24|h[Letter Home]|h and this?")
+check("a quest on its own has none", has(text, "Letter Home") and not has(text, "Quest chain"), text)
 
+---------------------------------------------------------------------------
+-- Closing it, and /ss
+---------------------------------------------------------------------------
 window:Hide()
 SagestoneCleanup.scripts.OnUpdate(SagestoneCleanup, 1)
-check("it closes with the bags, borders too", not SagestoneCleanup:IsShown() and marked() == 0, "")
+check("it closes with the bags, borders too", not SagestoneCleanup:IsShown() and #borders() == 0, "")
 SlashCmdList.SAGESTONE("clean")
 check("/ss clean works without a bag window", SagestoneCleanup:IsShown(), "")
 
--- Keys from before the addon was renamed.
-local binds, saves = {["CTRL-X"] = "ASKCLAUDE_HOVER", ["ALT-Q"] = "ASKCLAUDE_OPEN", ["ALT-W"] = "SAGESTONE_OPEN"}, 0
-function GetBindingKey(what) for key, name in pairs(binds) do if name == what then return key end end end
-function SetBinding(key, what) binds[key] = what return true end
-function GetCurrentBindingSet() return 1 end
-function SaveBindings() saves = saves + 1 end
-for _, l in ipairs(first) do l[2]() end
+---------------------------------------------------------------------------
+-- Keys from before the addon was renamed
+---------------------------------------------------------------------------
 check("an old key is moved", binds["CTRL-X"] == "SAGESTONE_HOVER" and saves == 1, saves)
 check("a key you set since stays", binds["ALT-W"] == "SAGESTONE_OPEN" and binds["ALT-Q"] == "ASKCLAUDE_OPEN", "")
 os.exit(failures == 0 and 0 or 1)

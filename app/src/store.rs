@@ -3,6 +3,7 @@ use crate::protocol::{EFFORTS, MODELS};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+pub const FILE: &str = "settings.json";
 pub const THEMES: [&str; 5] = ["midnight", "gilded", "parchment", "arcane", "forge"];
 
 pub fn folder() -> PathBuf {
@@ -27,7 +28,7 @@ pub fn usable(keys: (u32, u32)) -> bool {
 }
 
 fn read_file() -> Value {
-    let v: Value = std::fs::read(folder().join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let v: Value = std::fs::read(folder().join(FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     if v.is_object() { v } else { json!({}) }
 }
 
@@ -55,47 +56,36 @@ pub fn load() -> Settings {
 /// Until 0.17.1 the remembered place was that of a window with an empty edge around the popup. That edge is gone, so the
 /// place moves in by as much, once, and the popup stays where it was.
 pub fn fit_spot(scale_at: impl Fn(i32, i32) -> f64) {
-    let mut v = read_file();
-    if v["fitted"] != true {
-        fit(&mut v, scale_at);
-        write_file(&v);
-    }
-}
-
-fn fit(v: &mut Value, scale_at: impl Fn(i32, i32) -> f64) {
-    if let Some((x, y)) = from(v).spot {
-        let scale = scale_at(x.saturating_add(200), y.saturating_add(40));
-        v["spot"] = json!([x.saturating_add((24.0 * scale).round() as i32), y.saturating_add((16.0 * scale).round() as i32)]);
-    }
-    v["fitted"] = json!(true);
+    move_spot(true, scale_at);
 }
 
 /// The other way around, before going back to a version from then.
 pub fn unfit_spot(scale_at: impl Fn(i32, i32) -> f64) {
+    move_spot(false, scale_at);
+}
+
+fn move_spot(fitted: bool, scale_at: impl Fn(i32, i32) -> f64) {
     let mut v = read_file();
-    if v["fitted"] == true {
-        unfit(&mut v, scale_at);
-        write_file(&v);
+    if (v["fitted"] == true) != fitted {
+        fit(&mut v, fitted, scale_at);
+        write(FILE, &v);
     }
 }
 
-fn unfit(v: &mut Value, scale_at: impl Fn(i32, i32) -> f64) {
+fn fit(v: &mut Value, fitted: bool, scale_at: impl Fn(i32, i32) -> f64) {
+    const EDGE: (f64, f64) = (24.0, 16.0); // it was this wide at the left and at the top
     if let Some((x, y)) = from(v).spot {
-        let scale = scale_at(x.saturating_add(200), y.saturating_add(40));
-        v["spot"] = json!([x.saturating_sub((24.0 * scale).round() as i32), y.saturating_sub((16.0 * scale).round() as i32)]);
+        let by = scale_at(x, y) * if fitted { 1.0 } else { -1.0 };
+        v["spot"] = json!([x.saturating_add((EDGE.0 * by).round() as i32), y.saturating_add((EDGE.1 * by).round() as i32)]);
     }
-    v["fitted"] = json!(false);
+    v["fitted"] = json!(fitted);
 }
 
 /// Changes one thing and leaves the rest of the file as it was.
 pub fn set(key: &str, value: Value) {
     let mut v = read_file();
     v[key] = value;
-    write_file(&v);
-}
-
-fn write_file(v: &Value) {
-    write("settings.json", v);
+    write(FILE, &v);
 }
 
 pub fn write(name: &str, v: &Value) {
@@ -115,15 +105,15 @@ mod tests {
     #[test]
     fn an_older_place_moves_in_by_the_edge_that_is_gone() {
         let mut v = json!({"spot": [-24, -16], "model": "opus"});
-        fit(&mut v, |_, _| 1.0);
+        fit(&mut v, true, |_, _| 1.0);
         assert_eq!(v, json!({"spot": [0, 0], "model": "opus", "fitted": true}));
         let mut v = json!({"spot": [100, 50]});
-        fit(&mut v, |_, _| 1.5);
+        fit(&mut v, true, |_, _| 1.5);
         assert_eq!(from(&v).spot, Some((136, 74)));
-        unfit(&mut v, |_, _| 1.5);
+        fit(&mut v, false, |_, _| 1.5);
         assert_eq!(v, json!({"spot": [100, 50], "fitted": false}));
         let mut v = json!({"spot": null});
-        fit(&mut v, |_, _| 1.0);
+        fit(&mut v, true, |_, _| 1.0);
         assert_eq!((from(&v).spot, &v["fitted"]), (None, &json!(true)));
     }
 

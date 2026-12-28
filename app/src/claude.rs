@@ -3,7 +3,7 @@ use crate::protocol::{clean, lighten};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Child, Stdio};
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -96,23 +96,20 @@ impl Reader {
     }
 }
 
-pub fn ask(body: &str, history: &[(String, String)], model: &str, effort: &str, tell: impl Fn(Progress)) -> Result<String, String> {
-    let exe = find().ok_or("Claude Code isn't installed yet. Open the settings from the icon by the clock.")?;
-    let mut prompt = String::new();
+/// The whole text for Claude: what was said before, and the new message.
+fn prompt(body: &str, history: &[(String, String)]) -> String {
     let history = lighten(history, body);
-    if !history.is_empty() {
-        prompt.push_str("Earlier in this conversation:\n");
-        for (question, answer) in &history {
-            prompt.push_str(&format!("{question}\nYou answered: {answer}\n\n"));
-        }
-        prompt.push_str("New message:\n");
+    if history.is_empty() {
+        return body.into();
     }
-    prompt.push_str(body);
+    let before: String = history.iter().map(|(question, answer)| format!("{question}\nYou answered: {answer}\n\n")).collect();
+    format!("Earlier in this conversation:\n{before}New message:\n{body}")
+}
 
+fn start(exe: PathBuf, model: &str, effort: &str) -> std::io::Result<Child> {
     let folder = std::env::temp_dir().join("sagestone-empty");
     let _ = std::fs::create_dir_all(&folder);
-    let mut command = crate::setup::quiet(exe);
-    command
+    crate::setup::quiet(exe)
         .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
         .args(["--model", model, "--effort", effort, "--tools", "WebSearch", "--allowedTools", "WebSearch"])
         .args(["--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"])
@@ -120,8 +117,45 @@ pub fn ask(body: &str, history: &[(String, String)], model: &str, effort: &str, 
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("Claude Code didn't start: {e}"))?;
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// Stops Claude Code when it takes too long.
+#[derive(Default)]
+struct Watch {
+    done: AtomicBool,
+    late: AtomicBool,
+}
+
+impl Watch {
+    fn over(child: Arc<Mutex<Child>>) -> Arc<Watch> {
+        let watch = Arc::new(Watch::default());
+        let (own, began) = (watch.clone(), Instant::now());
+        std::thread::spawn(move || {
+            while !own.done.load(Ordering::Relaxed) {
+                if began.elapsed() > TIMEOUT {
+                    own.late.store(true, Ordering::Relaxed);
+                    let _ = child.lock().unwrap().kill();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+        watch
+    }
+
+    /// Ends the watch. True if Claude Code was stopped.
+    fn end(&self) -> bool {
+        self.done.store(true, Ordering::Relaxed);
+        self.late.load(Ordering::Relaxed)
+    }
+}
+
+pub fn ask(body: &str, history: &[(String, String)], model: &str, effort: &str, tell: impl Fn(Progress)) -> Result<String, String> {
+    let exe = find().ok_or("Claude Code isn't installed yet. Open the settings from the icon by the clock.")?;
+    let prompt = prompt(body, history);
+    let mut child = start(exe, model, effort).map_err(|e| format!("Claude Code didn't start: {e}"))?;
     let (mut stdin, stdout, mut stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     std::thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());
@@ -131,55 +165,38 @@ pub fn ask(body: &str, history: &[(String, String)], model: &str, effort: &str, 
         let _ = stderr.read_to_end(&mut text);
         String::from_utf8_lossy(&text).into_owned()
     });
-    let (child, done, late) = (Arc::new(Mutex::new(child)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-    {
-        let (child, done, late, began) = (child.clone(), done.clone(), late.clone(), Instant::now());
-        std::thread::spawn(move || {
-            while !done.load(Ordering::Relaxed) {
-                if began.elapsed() > TIMEOUT {
-                    late.store(true, Ordering::Relaxed);
-                    let _ = child.lock().unwrap().kill();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
-        });
-    }
+    let child = Arc::new(Mutex::new(child));
+    let watch = Watch::over(child.clone());
 
     let mut reader = Reader::default();
     let mut lines = BufReader::new(stdout);
     let mut raw = Vec::new();
-    while lines.read_until(b'\n', &mut raw).unwrap_or(0) > 0 {
+    while reader.result.is_none() && lines.read_until(b'\n', &mut raw).unwrap_or(0) > 0 {
         if let Some(progress) = reader.line(&String::from_utf8_lossy(&raw)) {
             tell(progress);
         }
         raw.clear();
-        if reader.result.is_some() {
-            break;
-        }
     }
-    done.store(true, Ordering::Relaxed);
-    if late.load(Ordering::Relaxed) {
+    if watch.end() {
         return Err("Claude took too long. Try again, or pick a lower effort.".into());
     }
     drop(lines);
-    if let Some(Ok(text)) = reader.result {
-        std::thread::spawn(move || {
-            let _ = child.lock().map(|mut c| c.wait());
-        }); // let it finish on its own time
-        return Ok(text);
-    }
-    let _ = child.lock().unwrap().wait();
-    match reader.result {
-        other => {
-            let mut detail = other.and_then(Result::err).unwrap_or_default();
-            if detail.is_empty() {
-                detail = problems.join().unwrap_or_default().trim().to_string();
-            }
-            let detail: String = detail.chars().take(300).collect();
-            Err(format!("Claude Code error: {}", if detail.is_empty() { "no details" } else { &detail }))
+    let mut detail = match reader.result {
+        Some(Ok(text)) => {
+            std::thread::spawn(move || {
+                let _ = child.lock().map(|mut c| c.wait());
+            }); // let it finish on its own time
+            return Ok(text);
         }
+        Some(Err(detail)) => detail,
+        None => String::new(),
+    };
+    let _ = child.lock().unwrap().wait();
+    if detail.is_empty() {
+        detail = problems.join().unwrap_or_default().trim().to_string();
     }
+    let detail: String = detail.chars().take(300).collect();
+    Err(format!("Claude Code error: {}", if detail.is_empty() { "no details" } else { &detail }))
 }
 
 #[cfg(test)]
@@ -189,6 +206,13 @@ mod tests {
     #[test]
     fn instructions_fit_on_a_command_line() {
         assert!(!SYSTEM.contains(['\n', '\r', '"', '%'])); // claude.cmd can't take these
+    }
+
+    #[test]
+    fn sends_what_was_said_before() {
+        assert_eq!(prompt("Question: b", &[]), "Question: b");
+        let before = [("Question: a".to_string(), "Yes.".to_string())];
+        assert_eq!(prompt("Question: b", &before), "Earlier in this conversation:\nQuestion: a\nYou answered: Yes.\n\nNew message:\nQuestion: b");
     }
 
     #[test]

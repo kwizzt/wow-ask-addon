@@ -11,8 +11,9 @@ pub mod text;
 pub mod theme;
 pub mod view;
 
-use crate::{past, setup, update};
-use popup::Item;
+use crate::{past, protocol::Item, setup, update};
+
+pub const NAME: &str = "Sagestone";
 
 /// How this computer likes things to move.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -60,8 +61,8 @@ pub enum Do {
     Drag(f64, f64),
     Copy(String),
     Paste,
-    Choose(&'static str, serde_json::Value),
-    Claude(&'static str), // what to do about Claude Code: "install", "sign in" or "test"
+    Choose(Choice),
+    Claude(ClaudeStep),
     ChooseWow,
     OpenPlace,
     OpenSite,
@@ -71,6 +72,28 @@ pub enum Do {
     InstallUpdate,
     Versions, // get the list of them
     InstallVersion(String),
+}
+
+/// Something you picked in the popup or the settings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Choice {
+    Model(&'static str),
+    Effort(&'static str),
+    Theme(&'static str),
+    Beta(bool),
+    Paused(bool),
+    Startup(bool),
+    UsualSpot, // the popup's place, after it was moved
+    Keys((u32, u32)),
+    NoKeys, // while new ones are being chosen
+}
+
+/// What to do about Claude Code.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ClaudeStep {
+    Install,
+    SignIn,
+    Test,
 }
 
 /// The settings and everything around them, as the windows show it.
@@ -91,10 +114,4 @@ pub struct Status {
     pub shortcut_taken: bool,
     pub updating: bool,
     pub place: String, // the folder the app is in
-}
-
-/// For tests.
-#[cfg(test)]
-pub fn pretend_update(version: &str, notes: &str) -> update::Update {
-    update::Update::pretend(version, notes)
 }
