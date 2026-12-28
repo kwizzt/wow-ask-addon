@@ -508,6 +508,9 @@ fn act(wish: Do) {
                 let _ = setup::quiet("explorer.exe").arg(place).spawn();
             }
         }
+        Do::OpenSite => {
+            let _ = setup::quiet("explorer.exe").arg(update::SITE).spawn(); // in your usual browser
+        }
         Do::Relocate => relocate(),
         Do::TryPopup => post(Task::Summon),
         Do::CheckUpdate => { std::thread::spawn(|| post(Task::Checked(look_for_update().is_ok()))); }

@@ -396,6 +396,9 @@ impl Settings {
         let after = x + 4.0 + heading.width + 10.0;
         self.items.push(Item::Text(heading, x + 4.0, y, t.title_ink));
         self.items.push(Item::Text(version, after, y + over - under, t.soft));
+        let link = self.fonts.text("GitHub", t.button(), None).width + 20.0;
+        self.items.push(Item::Button(Id::Site, Look::Quiet));
+        self.nodes.push(Node::new(Id::Site, Role::Button, rect(x + wide - link, y + (t.heading.line - 30.0) / 2.0, link, 30.0), "GitHub"));
         y += t.heading.line + 14.0;
 
         if let Some(update) = &s.update {
@@ -649,6 +652,7 @@ impl Settings {
                 self.out.push(Do::Claude(what));
             }
             Id::AddonGo => self.out.push(Do::ChooseWow),
+            Id::Site => self.out.push(Do::OpenSite),
             Id::PlaceOpen => self.out.push(Do::OpenPlace),
             Id::PlaceMove => {
                 self.place_words = Default::default();
@@ -881,7 +885,7 @@ mod tests {
     fn every_button_asks_for_its_thing() {
         let mut s = new(|s| s.moved = true);
         for (id, wish) in [
-            (Id::Theme(4), Do::Choose("theme", "forge".into())), (Id::Model(2), Do::Choose("model", "opus".into())), (Id::Effort(4), Do::Choose("effort", "max".into())), (Id::AddonGo, Do::ChooseWow),
+            (Id::Site, Do::OpenSite), (Id::Theme(4), Do::Choose("theme", "forge".into())), (Id::Model(2), Do::Choose("model", "opus".into())), (Id::Effort(4), Do::Choose("effort", "max".into())), (Id::AddonGo, Do::ChooseWow),
             (Id::Spot, Do::Choose("spot", Value::Null)), (Id::Try, Do::TryPopup), (Id::Paused, Do::Choose("paused", true.into())),
             (Id::Startup, Do::Choose("startup", true.into())), (Id::Channel(1), Do::Choose("channel", "beta".into())), (Id::Versions, Do::Versions), (Id::PlaceOpen, Do::OpenPlace), (Id::PlaceMove, Do::Relocate), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
         ] {
@@ -966,14 +970,14 @@ mod tests {
         let mut s = new(|_| {});
         s.resize(0.0, (460.0, 430.0));
         let mut order = Vec::new();
-        for _ in 0..14 {
+        for _ in 0..15 {
             s.input(0.0, Input::Key(Key::Tab, NONE));
             let id = s.focus().unwrap();
             let b = s.nodes.iter().find(|n| n.id == id).unwrap().area;
             assert!(b.y >= 0.0 && b.bottom() <= 430.0, "{id:?} was scrolled into view");
             order.push(id);
         }
-        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Channel(0), Id::Versions, Id::PlaceOpen, Id::PlaceMove, Id::Check]);
+        assert_eq!(order, [Id::Site, Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Channel(0), Id::Versions, Id::PlaceOpen, Id::PlaceMove, Id::Check]);
         for _ in 0..10 {
             s.input(0.0, Input::Key(Key::Tab, Held { shift: true, ..NONE }));
         }

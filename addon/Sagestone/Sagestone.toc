@@ -3,6 +3,7 @@
 ## IconTexture: Interface\AddOns\Sagestone\icon
 ## Notes: Answers from Claude about items, quests and your character. Uses copy and paste.
 ## Version: 0.18.0
+## X-Website: https://github.com/kwizzt/wow-ask-addon
 ## OptionalDeps: Syndicator, Baganator, BagBrother, Bagnon, Bagnonium, Auctionator, TradeSkillMaster, QuestieDB, Questie
 ## SavedVariables: SagestoneDB
 

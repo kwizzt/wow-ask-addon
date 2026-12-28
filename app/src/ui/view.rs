@@ -38,6 +38,7 @@ pub enum Id {
     // the settings
     Theme(usize),
     Version,
+    Site,
     Notes,
     Install,
     ClaudeNote,

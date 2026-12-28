@@ -261,7 +261,7 @@ wait("the settings open from the icon", lambda: window("Sagestone"))
 time.sleep(1.5)
 picture("settings")
 found = names_in("Sagestone")
-for words in ("Signed in, using your plan", "WoW addon", "Opus", "Medium", "Ctrl+Shift+Space", "Show it", "Reset place", "Pause", "Start with Windows"):
+for words in ("Signed in, using your plan", "WoW addon", "Opus", "Medium", "Ctrl+Shift+Space", "Show it", "Reset place", "Pause", "Start with Windows", "GitHub"):
     assert words in found, "%r is missing: %s" % (words, found)
 
 

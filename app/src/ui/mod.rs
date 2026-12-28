@@ -64,6 +64,7 @@ pub enum Do {
     Claude(&'static str), // what to do about Claude Code: "install", "sign in" or "test"
     ChooseWow,
     OpenPlace,
+    OpenSite,
     Relocate,
     TryPopup,
     CheckUpdate,

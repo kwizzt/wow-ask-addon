@@ -7,6 +7,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 const REPO: &str = "kwizzt/wow-ask-addon";
+/// Where the code, the versions and the help are.
+pub const SITE: &str = "https://github.com/kwizzt/wow-ask-addon";
 const FILE: &str = "SagestoneSetup.exe";
 
 #[derive(Clone, Debug, PartialEq)]
