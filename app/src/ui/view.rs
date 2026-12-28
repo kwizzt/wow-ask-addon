@@ -53,6 +53,7 @@ pub enum Id {
     Channel(usize),
     Versions,
     VersionsNote,
+    Latest,
     Release(usize),
     ReleaseNote(usize),
     MoreReleases,

@@ -309,21 +309,34 @@ impl Settings {
         let (words, bad) = match self.versions {
             Versions::Loading => ("Getting the list...".into(), false),
             Versions::Failed => ("Couldn't reach GitHub. Try again later.".into(), true),
+            Versions::Closed if self.picked.is_some() => self.picked.clone().map(|(_, words, bad)| (words, bad)).unwrap_or_default(),
             _ if s.stay => (format!("{}. You picked it, so the popup doesn't mention newer ones.", s.version), false),
-            _ => (s.version.clone(), false),
+            _ => match &s.update {
+                Some(update) => (format!("Latest (you have {}, and {} is ready)", s.version, update.version), false),
+                None => (format!("Latest (you have {})", s.version), false),
+            },
         };
+        let busy = s.updating || self.picked.as_ref().is_some_and(|p| !p.2);
         let toggle = if matches!(self.versions, Versions::Closed | Versions::Failed) { "Choose" } else { "Hide" };
-        y += self.worded(rect(x, y, wide, 0.0), false, None, "Version", Id::VersionsNote, &words, bad, &[action(Id::Versions, toggle, false)]);
+        let mut actions = vec![action(Id::Versions, toggle, false)];
+        if s.stay && s.update.is_some() {
+            actions.insert(0, action(Id::Latest, "Use latest", busy));
+        }
+        y += self.worded(rect(x, y, wide, 0.0), false, None, "Version", Id::VersionsNote, &words, bad, &actions);
         let listed = self.listed();
         let shown = if self.more { listed.len() } else { listed.len().min(FEW) };
-        let busy = s.updating || self.picked.as_ref().is_some_and(|p| !p.2);
         for (i, version) in listed.iter().take(shown).enumerate() {
             let (words, bad) = match self.picked.as_ref().filter(|p| p.0 == version.version) {
                 Some((_, words, bad)) => (words.clone(), *bad),
                 None => (format!("{} \u{B7} {}", past::ago(version.at, past::now()), version.first_note()), false),
             };
             let current = version.version == s.version;
-            let name = if current { format!("{} (installed)", version.version) } else { version.version.clone() };
+            let name = match (i == 0, current) {
+                (true, true) => format!("{} (latest, installed)", version.version),
+                (true, false) => format!("{} (latest)", version.version),
+                (false, true) => format!("{} (installed)", version.version),
+                _ => version.version.clone(),
+            };
             let actions = if current { vec![] } else { vec![action(Id::Release(i), "Install", busy)] };
             y += self.worded(rect(x, y, wide, 0.0), false, None, &name, Id::ReleaseNote(i), &words, bad, &actions);
         }
@@ -673,6 +686,12 @@ impl Settings {
                     self.versions = Versions::Closed;
                 }
             }
+            Id::Latest => {
+                if let Some(update) = &self.now.update {
+                    self.picked = Some((update.version.clone(), "Downloading. Sagestone closes and opens again by itself.".into(), false));
+                    self.out.push(Do::InstallUpdate);
+                }
+            }
             Id::MoreReleases => self.more = true,
             Id::Release(i) => {
                 if let Some(version) = self.listed().get(i).map(|u| u.version.clone()) {
@@ -1020,7 +1039,7 @@ mod tests {
             assert!(told(&s, Id::VersionsNote).contains("Couldn't reach"));
             assert_eq!(click(&mut s, Id::Versions), [Do::Versions]);
             s.versions(0.0, all());
-            assert_eq!(names(&s), ["1.3.0-beta.2", "1.3.0-beta.1", "1.2.3 (installed)", "1.2.2", "1.2.1"]);
+            assert_eq!(names(&s), ["1.3.0-beta.2 (latest)", "1.3.0-beta.1", "1.2.3 (installed)", "1.2.2", "1.2.1"]);
             assert!(!s.nodes.iter().any(|n| n.id == Id::Release(2)) && s.nodes.iter().all(|n| n.area.right() <= 420.0));
             click(&mut s, Id::MoreReleases);
             assert!(names(&s).len() == 8 && !s.nodes.iter().any(|n| n.id == Id::MoreReleases));
@@ -1031,12 +1050,25 @@ mod tests {
             // Stable has only the finished ones.
             let status = Status { beta: false, stay: true, ..s.now.clone() };
             s.status(0.0, &status);
-            assert_eq!(names(&s)[..2], ["1.2.3 (installed)", "1.2.2"]);
+            assert_eq!(names(&s)[..2], ["1.2.3 (latest, installed)", "1.2.2"]);
             assert!(told(&s, Id::VersionsNote).contains("You picked it"));
             assert_eq!(click(&mut s, Id::Release(1)), [Do::InstallVersion("1.2.2".into())]);
             click(&mut s, Id::Versions);
             assert!(names(&s).is_empty());
         }
+        // The latest is the usual one, and one press away after picking another.
+        let mut s = new(|_| {});
+        assert_eq!(told(&s, Id::VersionsNote), "Version: Latest (you have 1.2.3)");
+        let status = Status { update: Some(pretend_update("1.3.0", "- New")), ..s.now.clone() };
+        s.resize(0.0, (420.0, 2400.0));
+        s.status(0.0, &status);
+        assert!(told(&s, Id::VersionsNote).contains("1.3.0 is ready") && !s.nodes.iter().any(|n| n.id == Id::Latest));
+        s.status(0.0, &Status { stay: true, ..status });
+        assert!(s.nodes.iter().all(|n| n.area.x >= 0.0 && n.area.right() <= 420.0));
+        assert_eq!(click(&mut s, Id::Latest), [Do::InstallUpdate]);
+        assert!(told(&s, Id::VersionsNote).contains("Downloading") && click(&mut s, Id::Latest).is_empty());
+        s.install_failed(0.0, "The download was damaged. Try again.");
+        assert!(told(&s, Id::VersionsNote).contains("damaged") && click(&mut s, Id::Latest) == [Do::InstallUpdate]);
     }
 
     #[test]
