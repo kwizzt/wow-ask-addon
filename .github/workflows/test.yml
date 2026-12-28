@@ -1,7 +1,7 @@
 name: Test
 on:
   push:
-    branches: [main, claude/project-thread-c8mqft]
+    branches: [main]
 permissions:
   contents: read
 jobs:
