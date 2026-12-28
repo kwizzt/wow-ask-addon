@@ -294,10 +294,11 @@ fn forget(id: Option<u64>) {
 
 pub fn status() -> Status {
     let saved = store::load();
+    let stay = staying(&saved);
     let paused = chat().paused;
     let around = around();
     Status {
-        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, beta: saved.beta, stay: staying(&saved), keys: saved.keys, moved: saved.spot.is_some(),
+        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, beta: saved.beta, stay, keys: saved.keys, moved: saved.spot.is_some(),
         paused, startup: win::starts_with_windows(), addon: around.addon.clone(), update: around.update.clone(),
         shortcut_taken: around.shortcut_taken, updating: around.updating,
         place: place().map(|p| p.display().to_string()).unwrap_or_default(),
