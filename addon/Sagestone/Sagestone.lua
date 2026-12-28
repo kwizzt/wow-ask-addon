@@ -769,6 +769,46 @@ local function questBefore(id)
 	return first
 end
 
+-- The quests before and after one, in order and with their levels, as far as Questie knows them. nil if it stands alone.
+local MAX_CHAIN = 15 -- in each direction
+local function questChain(id, log)
+	local seen, chain = {[id] = true}, {id}
+	-- Of quests that replace each other, the one that is or was yours.
+	local function pick(list)
+		local best, rank = nil, 0
+		eachOf(list, function(q)
+			q = type(q) == "number" and math.abs(q)
+			if not q or seen[q] or not questName(q) then return end
+			local state = questState(q, log)
+			local r = (state == "done" or state == "log") and 3 or (state == "other" or state == "closed") and 1 or 2
+			if r > rank or r == rank and q < best then best, rank = q, r end
+		end)
+		return best
+	end
+	local at = id
+	for _ = 1, MAX_CHAIN do
+		at = pick(field("Quest", at, "preQuestSingle")) or pick(field("Quest", at, "preQuestGroup"))
+		if not at then break end
+		seen[at] = true
+		table.insert(chain, 1, at)
+	end
+	at = id
+	for _ = 1, MAX_CHAIN do
+		at = pick({field("Quest", at, "nextQuestInChain")})
+		if not at then break end
+		seen[at] = true
+		chain[#chain + 1] = at
+	end
+	if #chain == 1 then return nil end
+	local out = {"Quest chain, from Questie's database:"}
+	for i, q in ipairs(chain) do
+		local level = field("Quest", q, "questLevel")
+		out[#out + 1] = string.format("%d. %s%s, %s%s", i, questName(q) or log[q] or "?", type(level) == "number" and level > 0 and ", level " .. level or "",
+			STATE_TEXT[questState(q, log)], q == id and " (the linked quest)" or "")
+	end
+	return table.concat(out, "\n")
+end
+
 -- Returns the line for the box, and the same in a few words for Claude.
 local function questStatus(id, log)
 	local known = questDB and usable(field("Quest", id, "name"))
@@ -900,6 +940,8 @@ local function describeQuest(link, parts)
 		local from, to = whoIs(field("Quest", id, "startedBy")), whoIs(field("Quest", id, "finishedBy"))
 		if from then add("Starts with: " .. from) end
 		if to then add("Turn in to: " .. to) end
+		local chain = questChain(id, log)
+		if chain then add(chain) end
 	end
 	parts[#parts + 1] = table.concat(about, "\n")
 	-- With "Send bags and banks" on: where you have what it asks for.

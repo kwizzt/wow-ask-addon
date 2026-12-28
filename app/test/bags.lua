@@ -165,6 +165,11 @@ C_QuestLog = {
 local QUESTS = {
 	[501] = {name = "Letter Home", objectives = {nil, nil, {{2}, {17}}}},
 	[502] = {name = "Cloth for Them", objectives = {nil, nil, {{15}}}},
+	-- A chain: 510 or its twin for others, then 511, 512 and back to 511, which must not go on forever.
+	[509] = {name = "The Start", requiredClasses = 1, nextQuestInChain = 511},
+	[510] = {name = "The Start", questLevel = 20, nextQuestInChain = 511},
+	[511] = {name = "The Middle", questLevel = 24, preQuestSingle = {509, 510}, nextQuestInChain = 512},
+	[512] = {name = "The End", questLevel = -1, preQuestGroup = {-511}, nextQuestInChain = 511},
 }
 LibQuestieDB = {
 	Quest = {GetAllIds = function() return {501, 502} end, Get = function(id, key) return QUESTS[id] and QUESTS[id][key] end},
@@ -447,6 +452,16 @@ do
 	local without = send.enabled
 	edit:SetText("  ")
 	check("Send is off until there's something to send", with == true and without == false and send.enabled == false, tostring(with) .. tostring(without))
+	local function asks(text)
+		edit:SetText(text)
+		send.scripts.OnClick(send)
+		for _, f in ipairs(all) do if f.kind == "EditBox" and f.text:find("[[WOWASK", 1, true) and has(f.text, "Linked quest") then return f.text end end
+	end
+	local body = asks("|Hquest:511:24|h[The Middle]|h what is the whole chain?") or ""
+	check("a quest's chain comes with levels", has(body, "1. The Start, level 20, I have NOT done it yet\n2. The Middle, level 24, I have NOT done it yet (the linked quest)\n3. The End, I have NOT"), body)
+	check("and ends", not has(body, "\n4. "), body)
+	body = asks("|Hquest:501:24|h[Letter Home]|h and this?") or ""
+	check("a quest on its own has none", has(body, "Letter Home") and not has(body, "Quest chain"), body)
 	edit:SetText("")
 end
 

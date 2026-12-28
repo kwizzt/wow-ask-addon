@@ -10,14 +10,11 @@ use super::view::*;
 use super::{Do, Feel, Say};
 use std::rc::Rc;
 
-pub const WIDTH: f64 = 460.0; // the panel is 412 wide, the rest is its shadow
-const LEFT: f64 = 24.0;
-const TOP: f64 = 16.0;
-const BELOW: f64 = 28.0;
-const PANEL: f64 = 412.0;
-const X: f64 = LEFT + 1.0; // inside the panel's edge
-const Y: f64 = TOP + 1.0;
-const INNER: f64 = PANEL - 2.0;
+pub const WIDTH: f64 = 412.0; // of the panel. What a theme's frame adds around it is in the theme's `room`
+const X: f64 = 1.0; // inside the panel's edge
+const Y: f64 = 1.0;
+const INNER: f64 = WIDTH - 2.0;
+const SLIDE: f64 = 24.0; // how far from the right it comes in
 const HEAD: f64 = 46.0;
 const FIXED: f64 = 110.0; // the panel without the chat: edges, header, field and bar
 const TRACK: f64 = 8.0;
@@ -29,6 +26,12 @@ const MARK: f64 = 24.0; // the round number of a quest in a chain
 
 fn tag_style(look: &Theme) -> Style {
     Style { size: 11.5, bold: true, line: 18.0, ..look.small }
+}
+
+/// Under the name of a quest in a chain: its level and where to go.
+fn step_where(step: &answer::Step) -> String {
+    let level = step.level.map(|level| format!("Level {level}"));
+    level.into_iter().chain((!step.place.is_empty()).then(|| step.place.clone())).collect::<Vec<_>>().join(" \u{B7} ")
 }
 
 fn step_tags(step: &answer::Step, look: &Theme) -> impl Iterator<Item = (&'static str, Color)> {
@@ -160,7 +163,7 @@ impl Popup {
     pub fn new(fonts: Fonts, feel: Feel) -> Popup {
         let mut popup = Popup {
             fonts, out: Vec::new(), nodes: Vec::new(), feel, room: 560.0, open: false, used: false, busy: false, over: false, focused: false,
-            long: false, slide: Anim::still(24.0), fade: Anim::still(0.0), height: Anim::still(112.0), scroll: Anim::still(0.0), stick: true,
+            long: false, slide: Anim::still(SLIDE), fade: Anim::still(0.0), height: Anim::still(112.0), scroll: Anim::still(0.0), stick: true,
             turns: Vec::new(), placed: Vec::new(), count: 0, writing: false, first: None, title: NAME.into(), notice: None, newer: false,
             empty: true, model: "sonnet".into(), effort: "medium".into(), answered_with: None, menu: Anim::still(0.0), faded_at: None,
             counting: None, dimmed: Anim::still(0.5), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(), hint: None,
@@ -188,7 +191,7 @@ impl Popup {
         self.place_turns();
     }
 
-    /// The room the theme's frame needs beyond the usual margins.
+    /// The room the theme's frame needs around the panel.
     pub fn frame_room(&self) -> Room {
         self.fonts.theme.room
     }
@@ -275,7 +278,7 @@ impl Popup {
         self.open_menu(false, now);
         let (fade, slide) = (self.time(160.0), self.time(160.0));
         self.fade.go(0.0, now, fade, OUT);
-        self.slide.go(24.0, now, slide, IN);
+        self.slide.go(SLIDE, now, slide, IN);
         self.focus = None;
         self.press = Press::Nothing;
         self.glow.point(None, now, self.feel.still);
@@ -472,8 +475,9 @@ impl Popup {
                 all.push(Piece { x, y, kind: text(name.clone(), if step.state == State::Done { look.soft } else { look.quest_ink }), row: Some(n) });
                 y += name.height;
                 all.extend(tags);
-                if !step.place.is_empty() {
-                    let place = fonts.text(&step.place, look.small, Some(wide));
+                let place = step_where(step);
+                if !place.is_empty() {
+                    let place = fonts.text(&place, look.small, Some(wide));
                     let at = y;
                     y += place.height;
                     all.push(Piece { x, y: at, kind: text(place, look.soft), row: Some(n) });
@@ -616,16 +620,18 @@ impl Popup {
     }
 
     fn panel(&self, now: f64) -> Rect {
-        rect(LEFT, TOP, PANEL, self.height.at(now))
+        rect(0.0, 0.0, WIDTH, self.height.at(now))
     }
 
     fn field_box(&self, now: f64) -> Rect {
         rect(X + 12.0, self.panel(now).bottom() - 53.0, 316.0, 38.0)
     }
 
+    /// The window is no larger than what is drawn, so the game around it can be clicked. Only while it slides in or out
+    /// is there room for that at the right, and that part is empty.
     pub fn size(&self, now: f64) -> (f64, f64) {
-        let room = self.frame_room();
-        (WIDTH + 2.0 * room.side, self.height.at(now).ceil() + TOP + BELOW + room.top + room.below)
+        let (room, slide) = (self.frame_room(), if self.slide.at(now) > 0.0 { SLIDE } else { 0.0 });
+        (WIDTH + 2.0 * room.side + slide, self.height.at(now).ceil() + room.top + room.below)
     }
 
     /// How opaque the whole popup is.
@@ -735,7 +741,7 @@ impl Popup {
                 if let Some(step) = &row.step {
                     let mut said = vec![format!("{}. {}{}", step.number, row.name, if step.state == State::Done { ", done" } else { "" })];
                     said.extend(step_tags(step, self.fonts.theme).map(|(words, _)| words.to_string()));
-                    said.extend([&step.place, &row.words].into_iter().filter(|w| !w.is_empty()).cloned());
+                    said.extend([step_where(step), row.words.clone()].into_iter().filter(|w| !w.is_empty()));
                     return said.swap_remove(before - 1);
                 }
                 if let Some(fate) = row.fate {
@@ -1510,8 +1516,7 @@ mod tests {
             let (mut pixels, mut shadows) = (vec![0u32; (w * h) as usize], Vec::new());
             t.p.rescale(1.25, t.now);
             t.p.paint(&mut Canvas::new(&mut pixels, w, h, 1.25, &mut shadows), t.now);
-            let edges = pixels[..w as usize].iter().chain(&pixels[pixels.len() - w as usize..]).map(|p| p >> 24).max();
-            assert!(edges < Some(40), "{theme:?} is cut off");
+            assert!(pixels.iter().any(|p| p >> 24 == 255), "{theme:?} isn't painted");
         }
     }
 
@@ -1544,7 +1549,7 @@ mod tests {
         t.wait(700.0);
         assert!(t.p.title == NAME && t.p.counting.is_some() && t.height() > short + 80.0);
         assert!(t.seen().contains("\u{2191} Upgrade") && t.seen().contains("\u{2715} Skip") && t.seen().contains("Keep Flame Wrath"));
-        assert_eq!(t.p.size(t.now), (460.0, t.height() + 44.0));
+        assert_eq!(t.p.size(t.now), (WIDTH, t.height())); // nothing invisible around it
         // Nobody touches it, so it goes away by itself.
         t.wait(19000.0);
         assert!(t.p.is_open());
@@ -1750,7 +1755,7 @@ mod tests {
 
     #[test]
     fn a_quest_chain_is_a_numbered_list() {
-        const CHAIN: &str = "STEP | The First and the Last | DONE | Stormwind | Turn it in to Mathias Shaw.\nSTEP | Honor the Dead | NOW GROUP | Stormwind | Talk to Shaw again.\nSTEP | Flint Shadowmore | TODO | | Go to Flint.\n\nFrom Classic sources.";
+        const CHAIN: &str = "STEP | The First and the Last | DONE 54 | Stormwind | Turn it in to Mathias Shaw.\nSTEP | Honor the Dead | NOW 55 GROUP | Stormwind | Talk to Shaw again.\nSTEP | Flint Shadowmore | TODO 56 | | Go to Flint.\n\nFrom Classic sources.";
         let mut t = Test::new();
         t.show(true);
         t.ask("what's the whole chain?", None, false);
@@ -1761,8 +1766,8 @@ mod tests {
         }
         t.answer(CHAIN);
         t.wait(900.0);
-        assert_eq!(t.seen(), "what's the whole chain?\n1. The First and the Last, done\nStormwind\nTurn it in to Mathias Shaw.\n\
-            2. Honor the Dead\nYou're here\nGroup\nStormwind\nTalk to Shaw again.\n3. Flint Shadowmore\nGo to Flint.\nFrom Classic sources.");
+        assert_eq!(t.seen(), "what's the whole chain?\n1. The First and the Last, done\nLevel 54 \u{B7} Stormwind\nTurn it in to Mathias Shaw.\n\
+            2. Honor the Dead\nYou're here\nGroup\nLevel 55 \u{B7} Stormwind\nTalk to Shaw again.\n3. Flint Shadowmore\nLevel 56\nGo to Flint.\nFrom Classic sources.");
         let rails: Vec<bool> = t.p.placed[0].pieces.iter().filter_map(|p| if let What::Number(_, _, next) = &p.kind { Some(next.is_some()) } else { None }).collect();
         assert_eq!(rails, [true, true, false]);
         // A long one starts at its first quest.

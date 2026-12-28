@@ -119,7 +119,8 @@ hit(OVERLAY, "New chat")
 found = names_in(OVERLAY)
 assert all(w in found for w in ("Sagestone", "Sonnet, medium", "New chat", "Close", "Your question", "Send")), found
 b = box()
-assert color(b.left + 3, b.top + 3)[1] > 80, "the game shows through around the popup, not %r" % (color(b.left + 3, b.top + 3),)
+assert color(b.left + 1, b.top + 1)[1] > 80, "the game shows through at the round corners, not %r" % (color(b.left + 1, b.top + 1),)
+assert b.right - b.left == 412, "the popup is %d wide, with something invisible beside it" % (b.right - b.left)
 print("ok    a screen reader finds everything in the popup")
 
 count = len(asked())
@@ -151,7 +152,7 @@ b = box()
 
 
 def thumb():
-    ys = [y for y in range(b.top + 63, b.bottom - 95) if max(abs(p - q) for p, q in zip(color(b.left + 431, y), (0x57, 0x52, 0x5F))) < 8]
+    ys = [y for y in range(b.top + 47, b.bottom - 67) if max(abs(p - q) for p, q in zip(color(b.left + 407, y), (0x57, 0x52, 0x5F))) < 8]
     return ys[0] if ys else None
 
 
@@ -161,16 +162,16 @@ u.SetCursorPos(b.left + 200, b.top + 200)
 time.sleep(0.2)
 wheel(3)
 assert thumb() < low - 20, "the wheel does not scroll (%s, %s)" % (low, thumb())
-drag(b.left + 431, thumb() + 4, b.left + 431, b.bottom - 60)
+drag(b.left + 407, thumb() + 4, b.left + 407, b.bottom - 32)
 assert abs(thumb() - low) < 12, "the scrollbar can't be dragged (%s, %s)" % (low, thumb())
 print("ok    long answers scroll")
 
-click(b.left + 100, b.top + 200)
+click(b.left + 76, b.top + 184)
 time.sleep(0.2)
 press(0x11, 0x41), press(0x11, 0x43)
 time.sleep(0.5)
 assert clip().startswith("Western Plaguelands.") and clip().endswith("in a long answer."), repr(clip()[:80])
-x, y = b.left + 24 + 17 + 12, b.top + 200
+x, y = b.left + 17 + 12, b.top + 184
 u.SetCursorPos(x, y)
 time.sleep(0.6)
 for _ in range(2):
@@ -200,7 +201,7 @@ assert names_in(OVERLAY).count("pasted words!") == 1
 print("ok    picking a model and asking again")
 
 b = box()
-drag(b.left + 70, b.top + 40, b.left - 180, b.top + 95)
+drag(b.left + 46, b.top + 24, b.left - 204, b.top + 79)
 moved = box()
 assert (moved.left - b.left, moved.top - b.top) == (-250, 55), "moved by %d, %d" % (moved.left - b.left, moved.top - b.top)
 hit(OVERLAY, "Close")

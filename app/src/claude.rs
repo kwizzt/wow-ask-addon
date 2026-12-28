@@ -36,10 +36,13 @@ const SYSTEM: &str = "You answer questions from a player of World of Warcraft: F
     Last exception: when the question asks for a quest chain, or which quests come before or after a quest, \
     answer with one line per quest, in order, and list every quest even if that takes more than 130 words. \
     Every such line has five parts and starts with the word STEP. First example: \
-    STEP | Wolves at the Door | NOW | Elwynn Forest | Kill 8 wolves, then return to the hunter. Second example: \
-    STEP | The Pack Leader | TODO GROUP | Duskwood | Kill the elite wolf in the north cave. \
+    STEP | Wolves at the Door | NOW 8 | Elwynn Forest | Kill 8 wolves, then return to the hunter. Second example: \
+    STEP | The Pack Leader | TODO 26 GROUP | Duskwood | Kill the elite wolf in the north cave. \
     The second part is the name of the quest without a number. The third is DONE, NOW or TODO, going only by what the game data or the player says, \
-    and TODO when that is unknown; add GROUP, DUNGEON or RAID after it when the quest needs one. \
+    and TODO when that is unknown. After it comes the level of the quest itself, not the level needed to accept it: \
+    use the one in the game data, or else look it up, and leave the number out when you can't find it. \
+    Then add GROUP, DUNGEON or RAID when the quest needs one. \
+    A quest chain in the game data comes from Questie and can miss quests that are new in Forever. \
     The fourth is the zone or city to go to, in under 5 words. The fifth is who to see or what to do, in under 18 words. \
     After those lines, add at most two short sentences, only for a doubt or for the reward at the end of the chain.";
 

@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
-const MARGIN: f64 = 24.0;
+const BESIDE: f64 = 24.0; // between the popup's usual place and the edge of the game
+const UNDER: f64 = 32.0; // and the least there is below it
 const HISTORY: usize = 3; // earlier exchanges sent along, so follow-ups work
 
 #[derive(Default)]
@@ -68,9 +69,9 @@ fn show(summoned: bool) {
     if !c.shown {
         c.used = false;
         let a = win::area(c.game).unwrap_or_else(win::main_screen);
-        let usual = (a.x + (a.width - (WIDTH * a.scale) as i32).max(0), a.y + (a.height as f64 * 0.11) as i32);
+        let usual = (a.x + (a.width - ((WIDTH + BESIDE) * a.scale) as i32).max(0), a.y + (a.height as f64 * 0.11 + 16.0 * a.scale) as i32);
         let (x, y) = c.spot.filter(|(x, y)| win::on_screen(*x, *y)).unwrap_or(usual);
-        let room = ((a.y + a.height - y) as f64 / a.scale - 2.0 * MARGIN).clamp(260.0, 620.0).floor();
+        let room = ((a.y + a.height - y) as f64 / a.scale - UNDER).clamp(260.0, 620.0).floor();
         c.shown = true;
         drop(c); // Windows can call back while the window is shown
         host::tell(&Say::Room(room));
@@ -479,6 +480,7 @@ pub fn run() {
         return;
     }
     old::move_settings();
+    store::fit_spot(win::scale_at);
     let hidden = asked("--hidden");
     host::run(move || {
         status_changed();

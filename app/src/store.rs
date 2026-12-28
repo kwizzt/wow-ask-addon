@@ -50,10 +50,32 @@ pub fn load() -> Settings {
     from(&read_file())
 }
 
+/// Until 0.17.1 the remembered place was that of a window with an empty edge around the popup. That edge is gone, so the
+/// place moves in by as much, once, and the popup stays where it was.
+pub fn fit_spot(scale_at: impl Fn(i32, i32) -> f64) {
+    let mut v = read_file();
+    if v["fitted"] != true {
+        fit(&mut v, scale_at);
+        write_file(&v);
+    }
+}
+
+fn fit(v: &mut Value, scale_at: impl Fn(i32, i32) -> f64) {
+    if let Some((x, y)) = from(v).spot {
+        let scale = scale_at(x.saturating_add(200), y.saturating_add(40));
+        v["spot"] = json!([x.saturating_add((24.0 * scale).round() as i32), y.saturating_add((16.0 * scale).round() as i32)]);
+    }
+    v["fitted"] = json!(true);
+}
+
 /// Changes one thing and leaves the rest of the file as it was.
 pub fn set(key: &str, value: Value) {
     let mut v = read_file();
     v[key] = value;
+    write_file(&v);
+}
+
+fn write_file(v: &Value) {
     let path = folder().join("settings.json");
     let _ = std::fs::create_dir_all(folder());
     // Write beside it first, so a crash can't leave half a file.
@@ -66,6 +88,19 @@ pub fn set(key: &str, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_place_moves_in_by_the_edge_that_is_gone() {
+        let mut v = json!({"spot": [-24, -16], "model": "opus"});
+        fit(&mut v, |_, _| 1.0);
+        assert_eq!(v, json!({"spot": [0, 0], "model": "opus", "fitted": true}));
+        let mut v = json!({"spot": [100, 50]});
+        fit(&mut v, |_, _| 1.5);
+        assert_eq!(from(&v).spot, Some((136, 74)));
+        let mut v = json!({"spot": null});
+        fit(&mut v, |_, _| 1.0);
+        assert_eq!((from(&v).spot, &v["fitted"]), (None, &json!(true)));
+    }
 
     #[test]
     fn ignores_what_makes_no_sense() {

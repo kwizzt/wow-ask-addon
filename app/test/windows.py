@@ -91,7 +91,7 @@ def box():
 def drawn():
     """Whether the dark panel is really on screen inside the popup's window."""
     r, dc = box(), u.GetDC(None)
-    c = g.GetPixel(dc, r.left + 30, r.top + 60)
+    c = g.GetPixel(dc, r.left + 6, r.top + 44)
     u.ReleaseDC(None, ctypes.c_void_p(dc))
     return shown() and max(c & 255, c >> 8 & 255, c >> 16 & 255) < 60
 
@@ -167,7 +167,7 @@ time.sleep(2.5)
 tall = box().bottom - box().top
 print("ok    asks once, the game keeps the keyboard; popup is", box().right - box().left, "x", tall)
 
-click(box().left + 150, box().bottom - 62)
+click(box().left + 126, box().bottom - 34)
 wait("clicking lets you type", lambda: front("Sagestone overlay"))
 time.sleep(0.4)
 press(0x48), press(0x49), press(0x0D)

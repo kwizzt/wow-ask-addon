@@ -114,7 +114,7 @@ pub struct Theme {
     pub mark: fn(&mut Canvas, f64, f64, f64, f64),
 }
 
-/// What a frame needs around the popup beyond its usual margins.
+/// How far a frame reaches out of the panel. The window is exactly that much larger.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Room {
     pub side: f64,
@@ -153,7 +153,6 @@ impl std::fmt::Debug for Theme {
 }
 
 const BLUE: Color = rgb(0x0078D7);
-const FRAMED: Room = Room { side: 18.0, top: 22.0, below: 34.0 };
 const SANS: &[u8] = include_bytes!("../../fonts/sans.ttf");
 const SANS_BOLD: &[u8] = include_bytes!("../../fonts/sansbold.ttf");
 const DOWN: f64 = 180.0;
@@ -180,7 +179,6 @@ const MIDNIGHT: Theme = Theme {
 };
 
 fn midnight_frame(c: &mut Canvas, panel: Rect) {
-    c.shadow(panel, 16.0, 8.0, 22.0, rgb(0).fade(0.45));
     c.fill(panel, 16.0, rgb(0x18161C).fade(0.96));
     c.border(panel, 16.0, 1.0, rgb(0x4A4652));
 }
@@ -243,12 +241,11 @@ const GILDED: Theme = Theme {
     bubble: rgb(0x463828), newer: [rgb(0x4A3515), rgb(0xFFD977), rgb(0x63481D), rgb(0xFFF0C0)], chosen: [rgb(0x2B66A8), rgb(0x5A4C3B)],
     ground: rgb(0x1B1510), card: Face { fill: Some(Paint::Flat(rgb(0x282019))), over: rgb(0x282019), edge: Some(rgb(0x6B4E23)), r: Some(6.0), ..FACE },
     fresh: rgb(0x40301A), notes: rgb(0xF0DDB4), good: rgb(0x8AE35C), busy: rgb(0x8C7A5E), track: [rgb(0x5A4C3B), rgb(0xB08335)], knob: rgb(0xFFF4D6),
-    sample: [rgb(0x1F1813), rgb(0xC99440), rgb(0xA3221A)], room: FRAMED, bar: (6.0, 5.0), frame: gilded_frame, mark: gilded_mark,
+    sample: [rgb(0x1F1813), rgb(0xC99440), rgb(0xA3221A)], room: Room { side: 15.0, top: 31.0, below: 15.0 }, bar: (6.0, 5.0), frame: gilded_frame, mark: gilded_mark,
 };
 
 fn gilded_frame(c: &mut Canvas, panel: Rect) {
     let out = panel.grow(11.0);
-    c.shadow(out.grow(2.0), 10.0, 14.0, 24.0, tint(0, 0.55));
     c.around(panel, |c| {
         c.paint(out.grow(2.0), 10.0, &Paint::Flat(rgb(0x241405)), None);
         c.paint(out, 8.0, &Paint::Slant(165.0, GOLD), None);
@@ -308,7 +305,7 @@ const PARCHMENT: Theme = Theme {
     bubble: rgb(0xD9BD87), newer: [rgb(0xD9BD87), rgb(0x6D1C10), rgb(0xCBA868), rgb(0x4A0F08)], chosen: [rgb(0xA9C2E6), rgb(0xD0BC94)],
     ground: rgb(0xEAD4A2), card: Face { fill: Some(Paint::Flat(rgb(0xF4E7C5))), over: rgb(0xF4E7C5), edge: Some(tint(0x6E421A, 0.55)), r: Some(5.0), ..FACE },
     fresh: rgb(0xF3D99A), notes: rgb(0x4A2C10), good: rgb(0x24570F), busy: rgb(0x9C7B4E), track: [rgb(0x9C7B4E), rgb(0x7B3F1C)], knob: rgb(0xFFF8E6),
-    sample: [rgb(0xEAD4A2), rgb(0x5D371E), rgb(0x8C2317)], room: FRAMED, bar: (14.0, 6.0), frame: parchment_frame, mark: parchment_mark,
+    sample: [rgb(0xEAD4A2), rgb(0x5D371E), rgb(0x8C2317)], room: Room { side: 18.0, top: 18.0, below: 52.0 }, bar: (14.0, 6.0), frame: parchment_frame, mark: parchment_mark,
 };
 
 /// A box whose edges were torn by hand. Each edge keeps its shape while the popup grows.
@@ -336,7 +333,6 @@ fn torn(b: Rect) -> Vec<(f64, f64)> {
 fn parchment_frame(c: &mut Canvas, panel: Rect) {
     let out = panel.grow(14.0);
     let flat = |hex| Paint::Flat(rgb(hex));
-    c.shadow(out.grow(1.0), 10.0, 14.0, 24.0, tint(0, 0.5));
     let hide = Grain { color: rgb(0x5D4026), strength: 0.8, across: 0.5, down: 0.5, seed: 7 };
     c.around(panel.grow(-3.0), |c| {
         c.paint(out.grow(1.0), 10.0, &flat(0x241206), None);
@@ -408,13 +404,12 @@ const ARCANE: Theme = Theme {
     bubble: rgb(0x323879), newer: [rgb(0x2C3270), rgb(0xF4EFD8), rgb(0x3E4690), rgb(0xFFFFFF)], chosen: [rgb(0x4C5FC4), rgb(0x4C5488)],
     ground: rgb(0x141739), card: Face { fill: Some(Paint::Flat(rgb(0x1F2450))), over: rgb(0x1F2450), edge: Some(rgb(0x444D8C)), r: Some(16.0), ..FACE },
     fresh: rgb(0x2C3270), notes: rgb(0xDFE4FF), good: rgb(0x8CF0C6), busy: rgb(0x7F88BE), track: [rgb(0x4C5488), rgb(0xA9B6E6)], knob: rgb(0xFFFFFF),
-    sample: [rgb(0x181B43), rgb(0xB4BDDB), rgb(0xF4EFD8)], room: FRAMED, bar: (17.0, 4.0), frame: arcane_frame, mark: arcane_mark,
+    sample: [rgb(0x181B43), rgb(0xB4BDDB), rgb(0xF4EFD8)], room: Room { side: 8.0, top: 15.0, below: 8.0 }, bar: (17.0, 4.0), frame: arcane_frame, mark: arcane_mark,
 };
 
 fn arcane_frame(c: &mut Canvas, panel: Rect) {
     let out = panel.grow(5.0);
     let flat = |hex| Paint::Flat(rgb(hex));
-    c.shadow(out.grow(2.0), 24.0, 14.0, 26.0, tint(0x04061E, 0.6));
     c.around(rect(panel.x, panel.y + 20.0, panel.w, panel.h - 40.0), |c| {
         c.paint(out.grow(2.0), 24.0, &flat(0x0C1024), None);
         c.paint(out, 22.0, &Paint::Slant(160.0, SILVER), None);
@@ -486,13 +481,12 @@ const FORGE: Theme = Theme {
     bubble: rgb(0x443B34), newer: [rgb(0x4A2A14), rgb(0xFFB766), rgb(0x63381A), rgb(0xFFD9A6)], chosen: [rgb(0x2B66A8), rgb(0x574D45)],
     ground: rgb(0x1C1816), card: Face { fill: Some(Paint::Flat(rgb(0x2A2521))), over: rgb(0x2A2521), edge: Some(rgb(0x51473F)), r: Some(3.0), ..FACE },
     fresh: rgb(0x3E2716), notes: rgb(0xF0CFAE), good: rgb(0x9BE676), busy: rgb(0x8C7D70), track: [rgb(0x574D45), rgb(0xC9581A)], knob: rgb(0xF6EEE6),
-    sample: [rgb(0x221E1B), rgb(0x7B746E), rgb(0xEE7424)], room: FRAMED, bar: (13.0, 5.0), frame: forge_frame, mark: forge_mark,
+    sample: [rgb(0x221E1B), rgb(0x7B746E), rgb(0xEE7424)], room: Room { side: 16.0, top: 16.0, below: 20.0 }, bar: (13.0, 5.0), frame: forge_frame, mark: forge_mark,
 };
 
 fn forge_frame(c: &mut Canvas, panel: Rect) {
     let out = rect(panel.x - 15.0, panel.y - 15.0, panel.w + 30.0, panel.h + 34.0);
     let flat = |hex| Paint::Flat(rgb(hex));
-    c.shadow(out, 32.0, 12.0, 22.0, tint(0, 0.55)); // rounder than the cut corners, so none of it is missing beside them
     let cast = Grain { color: rgb(0x382E2A), strength: 0.9, across: 0.35, down: 0.35, seed: 11 };
     c.around(rect(panel.x, panel.y + 14.0, panel.w, panel.h - 28.0), |c| {
         c.cut(out, 19.0, &flat(0x0F0C0A), None);
@@ -549,6 +543,30 @@ mod tests {
                 let ratio = worst(ink, on);
                 let least = if name == "chosen" { 3.0 } else { 4.5 };
                 assert!(ratio >= least, "{t:?}: {name} has {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_window_is_as_large_as_what_is_drawn() {
+        const AROUND: f64 = 60.0;
+        for t in &THEMES {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let (w, h) = (((412.0 + 2.0 * AROUND) * scale) as i32, ((300.0 + 2.0 * AROUND) * scale) as i32);
+                let (mut pixels, mut shadows) = (vec![0u32; (w * h) as usize], Vec::new());
+                let mut c = Canvas::new(&mut pixels, w, h, scale, &mut shadows);
+                (c.dx, c.dy) = (AROUND, AROUND);
+                (t.frame)(&mut c, rect(0.0, 0.0, 412.0, 300.0));
+                let drawn: Vec<(i32, i32)> = (0..w * h).filter(|i| pixels[*i as usize] >> 24 > 0).map(|i| (i % w, i / w)).collect();
+                let (left, right) = (drawn.iter().map(|p| p.0).min().unwrap(), drawn.iter().map(|p| p.0).max().unwrap() + 1);
+                let (top, bottom) = (drawn[0].1, drawn[drawn.len() - 1].1 + 1);
+                let out = |from: f64, to: f64| (to - from) / scale;
+                let edge = AROUND * scale;
+                let sizes = [(t.room.side, out(left as f64, edge)), (t.room.side, out((AROUND + 412.0) * scale, right as f64)),
+                    (t.room.top, out(top as f64, edge)), (t.room.below, out((AROUND + 300.0) * scale, bottom as f64))];
+                for (room, drawn) in sizes {
+                    assert!(drawn <= room + 0.01 && room - drawn < 2.0, "{t:?} at {scale}: room is {room}, drawn is {drawn:.2}, all: {sizes:?}");
+                }
             }
         }
     }

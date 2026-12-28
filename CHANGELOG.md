@@ -1,5 +1,10 @@
 # Changes
 
+## 0.17.2
+
+- The popup's window is now exactly as large as what you see. The invisible edge around it, which got in the way of clicks on the game, is gone, and so is the soft shadow that needed it.
+- Quest chains show the level of each quest. With Questie installed, the addon sends the chain and its levels along when you ask about a linked quest.
+
 ## 0.17.1
 
 - Fixed: the crafting list showed an empty square instead of the icon of what you're making.
