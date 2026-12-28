@@ -60,6 +60,7 @@ Filename: "{app}\Sagestone.exe"; Parameters: "--remove"; RunOnceId: "RemoveAddon
 [UninstallDelete]
 Type: files; Name: "{localappdata}\Sagestone\settings.json"
 Type: files; Name: "{localappdata}\Sagestone\wow-folder.txt"
+Type: files; Name: "{localappdata}\Sagestone\past.json"
 Type: dirifempty; Name: "{localappdata}\Sagestone"
 Type: files; Name: "{localappdata}\{#OldFolder}\settings.json"
 Type: files; Name: "{localappdata}\{#OldFolder}\wow-folder.txt"

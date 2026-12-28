@@ -4,6 +4,7 @@
 mod app;
 mod claude;
 mod old;
+mod past;
 mod protocol;
 mod setup;
 mod store;

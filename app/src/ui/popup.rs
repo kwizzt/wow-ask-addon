@@ -8,12 +8,14 @@ use super::text::{Fonts, Style, Text};
 use super::theme::{self, Room, Theme};
 use super::view::*;
 use super::{Do, Feel, Say};
+use crate::past::{Brief, Turn as PastTurn};
 use std::rc::Rc;
 
 pub const WIDTH: f64 = 412.0; // of the panel. What a theme's frame adds around it is in the theme's `room`
 const X: f64 = 1.0; // inside the panel's edge
 const Y: f64 = 1.0;
 const INNER: f64 = WIDTH - 2.0;
+const LISTED: f64 = 42.0; // the line above the past chats
 const SLIDE: f64 = 24.0; // how far from the right it comes in
 const HEAD: f64 = 46.0;
 const FIXED: f64 = 110.0; // the panel without the chat: edges, header, field and bar
@@ -26,6 +28,15 @@ const MARK: f64 = 24.0; // the round number of a quest in a chain
 
 fn tag_style(look: &Theme) -> Style {
     Style { size: 11.5, bold: true, line: 18.0, ..look.small }
+}
+
+/// What was asked, unless the heading above the answer says enough.
+fn bubble(asked: &str, item: Option<&Item>) -> Option<String> {
+    match item {
+        Some(item) if answer::usual(asked, item.quest) => None,
+        Some(_) => Some(answer::without_link(asked).to_string()),
+        None => Some(asked.to_string()),
+    }
 }
 
 /// Under the name of a quest in a chain: its level and where to go.
@@ -69,6 +80,7 @@ struct Turn {
     failed: bool,
     rows: Vec<(Row, f64)>, // and when each appeared
     rest: String,
+    saved: Option<String>, // how long ago, for an answer that was given before
     born: f64,
 }
 
@@ -89,6 +101,8 @@ enum What {
     /// The number of a quest in a chain, and how far it is to the next one.
     Number(Rc<Text>, State, Option<f64>),
     Tag(Rc<Text>, Color),
+    Saved(Rc<Text>, String),
+    Fresh(Rc<Text>),
 }
 
 struct Placed {
@@ -141,6 +155,8 @@ pub struct Popup {
     model: String,
     effort: String,
     answered_with: Option<(String, String)>,
+    past: Option<Vec<Brief>>, // the past chats, while they are shown instead of the chat
+    sure: Option<f64>, // when "Delete all" was pressed once
     menu: Anim,
     faded_at: Option<f64>,
     counting: Option<f64>,
@@ -165,7 +181,7 @@ impl Popup {
             fonts, out: Vec::new(), nodes: Vec::new(), feel, room: 560.0, open: false, used: false, busy: false, over: false, focused: false,
             long: false, slide: Anim::still(SLIDE), fade: Anim::still(0.0), height: Anim::still(112.0), scroll: Anim::still(0.0), stick: true,
             turns: Vec::new(), placed: Vec::new(), count: 0, writing: false, first: None, title: NAME.into(), notice: None, newer: false,
-            empty: true, model: "sonnet".into(), effort: "medium".into(), answered_with: None, menu: Anim::still(0.0), faded_at: None,
+            empty: true, model: "sonnet".into(), effort: "medium".into(), answered_with: None, past: None, sure: None, menu: Anim::still(0.0), faded_at: None,
             counting: None, dimmed: Anim::still(0.5), flow: 0.0, field: Field::default(), focus: None, pressed_by_key: false, ringed: false, glow: Glow::default(), hint: None,
             press: Press::Nothing, chosen: None, caret: Rect::default(), menu_nodes: Vec::new(), ground: Default::default(),
         };
@@ -228,7 +244,14 @@ impl Popup {
                 }
             }
             Say::Partial(words) => self.write(now, words, false, false),
-            Say::Answer { text, failed } => self.write(now, text, true, *failed),
+            Say::Answer { text, failed, saved } => {
+                if let Some(turn) = self.turns.last_mut().filter(|_| self.writing) {
+                    turn.saved = saved.clone();
+                }
+                self.write(now, text, true, *failed);
+            }
+            Say::Past(chats) => self.list(now, chats.clone()),
+            Say::Open(turns) => self.open_past(now, turns),
             Say::Newer(newer) => self.newer = newer.is_some(),
             Say::Notice(words) => {
                 self.title = words.clone();
@@ -254,6 +277,7 @@ impl Popup {
         if !self.open {
             self.open = true;
             self.used = false;
+            self.unlist();
             self.fit(now);
             let (fade, slide) = (self.time(200.0), self.time(260.0));
             self.fade.go(1.0, now, fade, OUT);
@@ -318,6 +342,46 @@ impl Popup {
 
     // ---- the chat ----
 
+    fn list(&mut self, now: f64, chats: Vec<Brief>) {
+        if self.past.is_none() {
+            self.scroll.jump(0.0);
+            self.focus = (self.ringed && !chats.is_empty()).then_some(Id::Chat(0));
+        }
+        self.sure = None;
+        self.past = Some(chats);
+        self.fit(now);
+    }
+
+    /// Back to the chat.
+    fn unlist(&mut self) {
+        if self.past.take().is_some() {
+            self.stick = true;
+        }
+    }
+
+    fn open_past(&mut self, now: f64, turns: &[PastTurn]) {
+        self.unlist();
+        let born = now - 1000.0; // it was there before, so nothing moves in
+        self.first = Some(self.count + 1);
+        self.turns = turns.iter().map(|t| {
+            self.count += 1;
+            let item = t.item.clone().map(|(name, note, quest)| Item { name, note, quest });
+            let (rows, rest) = answer::read(&t.answer, true);
+            let full: Vec<char> = t.answer.chars().collect();
+            Turn { number: self.count, asked: bubble(&t.shown, item.as_ref()), item, shown: full.len(), full, done: true, failed: false,
+                   rows: rows.into_iter().map(|row| (row, born)).collect(), rest, saved: None, born }
+        }).collect();
+        self.answered_with = turns.last().map(|t| (t.model.clone(), t.effort.clone()));
+        self.chosen = None;
+        self.writing = false;
+        self.empty = false;
+        self.set_busy(false, now);
+        self.fit(now);
+        self.stick = false; // read from its top
+        self.scroll.jump(0.0);
+        self.focus_on(Id::Text, false, now);
+    }
+
     fn question(&mut self, now: f64, asked: &str, item: Option<Item>, fresh: bool, again: bool) {
         if self.writing {
             // The next one can start before the last has finished flowing.
@@ -331,15 +395,12 @@ impl Popup {
                 self.first = self.first.filter(|first| *first != old.number);
             }
         }
-        let bubble = match &item {
-            Some(item) if answer::usual(asked, item.quest) => None,
-            Some(_) => Some(answer::without_link(asked).to_string()),
-            None => Some(asked.to_string()),
-        };
+        self.unlist();
+        let bubble = bubble(asked, item.as_ref());
         self.count += 1;
         self.turns.push(Turn {
             number: self.count, item, asked: bubble, full: Vec::new(), shown: 0, done: false, failed: false, rows: Vec::new(),
-            rest: String::new(), born: now,
+            rest: String::new(), saved: None, born: now,
         });
         if self.turns.len() > 30 {
             self.turns.remove(0);
@@ -548,6 +609,21 @@ impl Popup {
             y += words.height + 8.0;
             all.push(Piece { x: 16.0, y: at, kind: What::Words(words, if t.failed { look.bad } else { look.ink }), row: None });
         }
+        if let Some(ago) = t.saved.as_ref().filter(|_| t.done && t.shown >= t.full.len()) {
+            if t.rest.is_empty() {
+                all.push(Piece { x: 0.0, y, kind: What::Line, row: None });
+                y += 8.0 + line;
+            }
+            let words = format!("Saved answer, {ago}");
+            let text = fonts.text(&words, look.small, None);
+            let (at, wide) = (y, text.width);
+            y += text.height + 6.0;
+            all.push(Piece { x: 16.0, y: at, kind: What::Saved(text, words), row: None });
+            if i + 1 == self.turns.len() {
+                let again = fonts.text("Ask again", Style { bold: true, ..look.small }, None);
+                all.push(Piece { x: 16.0 + wide + 14.0, y: at, kind: What::Fresh(again), row: None });
+            }
+        }
         (all, y + 4.0)
     }
 
@@ -560,11 +636,22 @@ impl Popup {
         }).collect();
     }
 
+    fn chat_row(&self) -> f64 {
+        let t = self.fonts.theme;
+        t.strong.line + t.small.line + 16.0
+    }
+
     fn total(&self) -> f64 {
+        if let Some(past) = &self.past {
+            return LISTED + if past.is_empty() { self.fonts.theme.body.line + 16.0 } else { past.len() as f64 * self.chat_row() };
+        }
         self.placed.last().map_or(0.0, |p| p.top + p.height)
     }
 
     fn first_top(&self) -> Option<f64> {
+        if self.past.is_some() {
+            return None;
+        }
         let at = self.turns.iter().position(|t| Some(t.number) == self.first)?;
         self.placed.get(at).map(|p| p.top.round())
     }
@@ -599,7 +686,7 @@ impl Popup {
     /// A question from the game shows from its top, and so does a quest chain. Another follow-up keeps its end in view.
     fn keep_place(&mut self, now: f64) {
         let most = self.most(now);
-        if self.stick {
+        if self.stick && self.past.is_none() {
             let follow_up = self.first != self.turns.last().map(|t| t.number);
             let chain = self.turns.last().is_some_and(|t| t.rows.iter().any(|(row, _)| row.step.is_some()));
             let to = if follow_up && chain { self.placed.last().map_or(most, |p| p.top.round() + 1.0) } else if follow_up { most } else { self.first_top().map_or(0.0, |top| if top > 0.0 { top + 1.0 } else { 0.0 }) };
@@ -661,29 +748,41 @@ impl Popup {
         let middle = Y + HEAD / 2.0;
         // From the right.
         let close = rect(X + INNER - 40.0, middle - 16.0, 34.0, 32.0);
-        let wide = if self.newer { 32.0 } else { self.fonts.text("New chat", self.fonts.theme.button(), None).width + 16.0 };
-        let new = rect(close.x - wide, middle - 16.0, wide, 32.0);
-        let newer = rect(new.x - 32.0, middle - 16.0, 32.0, 32.0);
-        let end = if self.newer { newer.x } else { new.x };
+        let new = rect(close.x - 32.0, middle - 16.0, 32.0, 32.0);
+        let past = rect(new.x - 32.0, middle - 16.0, 32.0, 32.0);
+        let newer = rect(past.x - 32.0, middle - 16.0, 32.0, 32.0);
+        let end = if self.newer { newer.x } else { past.x };
         nodes.push(Node::new(Id::Title, Role::Told, rect(X + 33.0, middle - 10.0, (end - X - 33.0).max(0.0), 20.0), self.title.clone()));
         if self.notice.is_none() {
             let words = self.pick_words();
             let wide = self.fonts.text(&words, self.fonts.theme.pick(), None).width + 33.0;
-            nodes.push(Node::new(Id::Pick, Role::Button, rect(X + INNER / 2.0 - wide / 2.0, middle - 14.0, wide, 28.0), words).on(self.menu_open()));
+            nodes.push(Node::new(Id::Pick, Role::Button, rect((X + INNER / 2.0 - wide / 2.0).min(end - wide), middle - 14.0, wide, 28.0), words).on(self.menu_open()));
         }
         if self.newer {
             nodes.push(Node::new(Id::Newer, Role::Button, newer, "Update"));
         }
+        nodes.push(Node::new(Id::Past, Role::Button, past, "Past chats").on(self.past.is_some()));
         nodes.push(Node::new(Id::New, Role::Button, new, "New chat"));
         nodes.push(Node::new(Id::Close, Role::Button, close, "Close"));
 
         let (view, scroll) = (self.view(now), self.scroll.at(now));
-        for (i, placed) in self.placed.iter().enumerate() {
+        if self.past.is_some() {
+            self.lay_out_past(&mut nodes, view, scroll);
+        }
+        for (i, placed) in self.placed.iter().enumerate().filter(|_| self.past.is_none()) {
             for (n, piece) in placed.pieces.iter().enumerate() {
                 let (text, id, role) = match &piece.kind {
                     What::Line | What::Number(..) => continue,
                     What::Bubble(text, _) | What::Text(text, _) | What::Mark(text, ..) | What::Tag(text, _) => (text, Id::Said(i, n), Role::Words),
                     What::Words(text, _) => (text, Id::Words(i), Role::Told),
+                    What::Saved(text, _) => (text, Id::Saved(i), Role::Words),
+                    What::Fresh(text) => {
+                        let area = rect(view.x + piece.x - 6.0, view.y + placed.top + piece.y - scroll - 3.0, text.width + 12.0, text.height + 6.0).meet(view);
+                        if area.h > 0.0 {
+                            nodes.push(Node::new(Id::Fresh, Role::Button, area, "Ask again").off(self.busy));
+                        }
+                        continue;
+                    }
                 };
                 let wide = if role == Role::Told { self.content() - 32.0 } else { text.width };
                 let area = rect(view.x + piece.x, view.y + placed.top + piece.y - scroll, wide, text.height).meet(view);
@@ -705,6 +804,34 @@ impl Popup {
         self.nodes = nodes;
         if self.focus.is_some_and(|id| !self.nodes.iter().any(|n| n.id == id)) {
             self.focus = None;
+        }
+    }
+
+    fn lay_out_past(&mut self, nodes: &mut Vec<Node>, view: Rect, scroll: f64) {
+        let Some(past) = &self.past else { return };
+        let (wide, tall) = (self.content(), self.chat_row());
+        let mut add = |node: Node| {
+            let area = node.area.meet(view);
+            if area.h > 0.0 {
+                nodes.push(Node { area, ..node });
+            }
+        };
+        let words = if past.is_empty() { "No past chats yet" } else { "Past chats" };
+        add(Node::new(Id::PastNote, Role::Told, rect(view.x + 16.0, view.y - scroll, 180.0, LISTED), words));
+        if !past.is_empty() {
+            let words = if self.sure.is_some() { "Really delete all?" } else { "Delete all" };
+            let w = self.fonts.text(words, self.fonts.theme.pick(), None).width + 16.0;
+            add(Node::new(Id::ForgetAll, Role::Button, rect(view.x + wide - 8.0 - w, view.y - scroll + 7.0, w, 28.0), words));
+        }
+        // The Tab key stops once in the list, and the arrow keys go through it.
+        let first = ((scroll - LISTED) / tall).ceil().max(0.0) as usize;
+        let stop = match self.focus { Some(Id::Chat(i)) => i, _ => first };
+        for (i, chat) in past.iter().enumerate() {
+            let row = rect(view.x, view.y - scroll + LISTED + i as f64 * tall, wide, tall);
+            let node = Node::new(Id::Chat(i), Role::Button, row, format!("{}, {}", chat.title, chat.about)).off(self.busy);
+            add(Node { tab: i == stop, ..node });
+            let node = Node::new(Id::Forget(i), Role::Button, rect(row.right() - 42.0, row.y + (tall - 32.0) / 2.0, 34.0, 32.0), format!("Delete {}", chat.title));
+            add(Node { tab: false, ..node });
         }
     }
 
@@ -733,6 +860,7 @@ impl Popup {
         let p = &self.placed[turn].pieces[piece];
         match (&p.kind, p.row) {
             (What::Words(..), _) => t.rest.clone(),
+            (What::Saved(_, words), _) => words.clone(),
             (What::Bubble(..), _) => t.asked.clone().unwrap_or_default(),
             (_, Some(n)) => {
                 // The heading, its mark and the words, in that order.
@@ -1024,6 +1152,7 @@ impl Popup {
             }
             Id::New => {
                 self.out.push(Do::NewChat);
+                self.unlist();
                 self.turns.clear();
                 self.writing = false;
                 self.first = None;
@@ -1051,6 +1180,30 @@ impl Popup {
                 self.effort = EFFORTS[i].into();
                 self.out.push(Do::Choose("effort", EFFORTS[i].into()));
             }
+            Id::Past => {
+                self.using();
+                self.open_menu(false, now);
+                if self.past.is_some() {
+                    self.unlist();
+                    self.fit(now);
+                } else {
+                    self.out.push(Do::Past);
+                }
+            }
+            Id::Chat(i) => {
+                if let Some(chat) = self.past.as_ref().and_then(|p| p.get(i)).filter(|_| !self.busy) {
+                    self.out.push(Do::OpenPast(chat.id));
+                }
+            }
+            Id::Forget(i) => {
+                if let Some(chat) = self.past.as_ref().and_then(|p| p.get(i)) {
+                    self.out.push(Do::Forget(Some(chat.id)));
+                }
+            }
+            Id::ForgetAll if self.sure.is_none() => self.sure = Some(now),
+            Id::ForgetAll if self.sure.is_some_and(|since| now < since + 500.0) => {} // a double click isn't a yes
+            Id::ForgetAll => self.out.push(Do::Forget(None)),
+            Id::Fresh => self.out.push(Do::Again),
             Id::Again => {
                 self.open_menu(false, now);
                 self.out.push(Do::Again);
@@ -1063,7 +1216,25 @@ impl Popup {
     fn key(&mut self, now: f64, key: Key, held: Held) {
         self.pressed_by_key = false;
         match (key, self.focus) {
-            (Key::Escape, _) => if self.menu_open() { self.open_menu(false, now) } else { self.hide(now) },
+            (Key::Escape, _) => if self.menu_open() {
+                self.open_menu(false, now);
+            } else if self.past.is_some() {
+                self.unlist();
+                self.fit(now);
+            } else {
+                self.hide(now);
+            },
+            (Key::Up | Key::Down, Some(Id::Chat(i))) => {
+                let count = self.past.as_ref().map_or(0, Vec::len);
+                let to = if key == Key::Down { (i + 1).min(count.saturating_sub(1)) } else { i.saturating_sub(1) };
+                // Brought into view first: only what is in view can have the focus.
+                let (tall, room) = (self.chat_row(), self.view(now).h);
+                let top = LISTED + to as f64 * tall;
+                let at = self.scroll.at(now);
+                self.scroll.jump(if to == 0 { 0.0 } else { at.clamp((top + tall - room).max(0.0).min(top), top) });
+                self.focus_on(Id::Chat(to), true, now);
+            }
+            (Key::Delete, Some(Id::Chat(i))) => self.activate(Id::Forget(i), now),
             (Key::Tab, from) => {
                 if let Some(next) = tab_from(&self.nodes, from, held.shift) {
                     self.focus_on(next, true, now);
@@ -1114,7 +1285,8 @@ impl Popup {
     fn hint_words(&self, id: Id) -> Option<&'static str> {
         match id {
             Id::Newer => Some("A new version is ready"),
-            Id::New if self.newer => Some("New chat"),
+            Id::Past => Some("Past chats"),
+            Id::New => Some("New chat"),
             _ => None,
         }
     }
@@ -1262,12 +1434,18 @@ impl Popup {
             c.strokes(&[&[(x + 6.0, y + 1.0), (x + 6.0, y + 9.0)], &[(x + 2.5, y + 6.0), (x + 6.0, y + 9.5), (x + 9.5, y + 6.0)],
                         &[(x + 1.0, y + 13.0), (x + 11.0, y + 13.0)]], 1.8, t.newer[1].mix(t.newer[3], lit));
         }
+        if let Some((b, _)) = self.node(Id::Past) {
+            let lit = self.glow.at(Id::Past, now).max(if self.past.is_some() { 1.0 } else { 0.0 });
+            c.fill(b, t.on.round(9.0).min(9.0), t.over.fade(lit));
+            let (x, y, color) = (b.x + b.w / 2.0, b.y + b.h / 2.0, t.quiet.mix(t.loud, lit));
+            c.circle(x, y, 6.5, 1.5, None, color);
+            c.lines(&[(x, y - 3.5), (x, y + 0.3), (x + 2.8, y + 1.8)], 1.5, color);
+        }
         if let Some((b, _)) = self.node(Id::New) {
             let lit = self.glow.at(Id::New, now);
             c.fill(b, t.on.round(9.0).min(9.0), t.over.fade(lit));
-            let look = if self.newer { Style { size: 21.0, line: 21.0, ..t.body } } else { t.button() };
-            let text = self.fonts.text(if self.newer { "+" } else { "New chat" }, look, None);
-            centered(c, &mut self.fonts, &text, b, t.quiet.mix(t.loud, lit));
+            let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            c.strokes(&[&[(x - 5.5, y), (x + 5.5, y)], &[(x, y - 5.5), (x, y + 5.5)]], 1.6, t.quiet.mix(t.loud, lit));
         }
         if let Some((b, _)) = self.node(Id::Close) {
             let lit = self.glow.at(Id::Close, now);
@@ -1277,7 +1455,52 @@ impl Popup {
         }
     }
 
+    fn paint_past(&mut self, c: &mut Canvas, now: f64) {
+        let (view, scroll, wide, tall) = (self.view(now), self.scroll.at(now), self.content(), self.chat_row());
+        let t = self.fonts.theme;
+        let (Some(past), fonts, glow, busy) = (&self.past, &mut self.fonts, &self.glow, self.busy) else { return };
+        let top = view.y - scroll;
+        c.clipped(view, |c| {
+            let text = fonts.text("Past chats", t.strong, None);
+            fonts.draw(c, &text, view.x + 16.0, top + (LISTED - text.height) / 2.0, t.name_ink);
+            if past.is_empty() {
+                let text = fonts.text("Your questions and answers will be here.", t.body, None);
+                fonts.draw(c, &text, view.x + 16.0, top + LISTED, t.soft);
+                return;
+            }
+            let text = fonts.text(if self.sure.is_some() { "Really delete all?" } else { "Delete all" }, t.pick(), None);
+            let b = rect(view.x + wide - 24.0 - text.width, top + 7.0, text.width + 16.0, 28.0);
+            let lit = glow.at(Id::ForgetAll, now);
+            c.fill(b, t.on.round(9.0).min(9.0), t.over.fade(lit));
+            centered(c, fonts, &text, b, if self.sure.is_some() { t.bad } else { t.quiet.mix(t.loud, lit) });
+            for (i, chat) in past.iter().enumerate() {
+                let y = top + LISTED + i as f64 * tall;
+                if y > view.bottom() || y + tall < view.y {
+                    continue;
+                }
+                let (lit, cross) = (glow.at(Id::Chat(i), now), glow.at(Id::Forget(i), now));
+                c.fill(rect(view.x, y, wide, tall), 0.0, t.over.fade(lit));
+                rule(c, t, view.x, y, wide);
+                let title = fonts.short(&chat.title, t.strong, wide - 66.0);
+                fonts.draw(c, &title, view.x + 16.0, y + 8.0, if busy { t.soft } else { t.ink });
+                let about = fonts.short(&chat.about, t.small, wide - 66.0);
+                fonts.draw(c, &about, view.x + 16.0, y + 8.0 + t.strong.line, t.soft);
+                let b = rect(view.x + wide - 42.0, y + (tall - 32.0) / 2.0, 34.0, 32.0);
+                c.fill(b, t.on.round(9.0).min(9.0), t.over.fade(cross));
+                let (x, y) = (b.x + 17.0, b.y + 16.0);
+                c.strokes(&[&[(x - 4.0, y - 4.0), (x + 4.0, y + 4.0)], &[(x + 4.0, y - 4.0), (x - 4.0, y + 4.0)]], 1.5, t.quiet.mix(t.loud, cross));
+            }
+        });
+        if let Some(thumb) = self.thumb(now) {
+            c.fill(thumb.grow(-2.0), 2.0, t.edge);
+        }
+    }
+
     fn paint_chat(&mut self, c: &mut Canvas, now: f64) {
+        if self.past.is_some() {
+            return self.paint_past(c, now);
+        }
+        let fresh = self.glow.at(Id::Fresh, now);
         let (view, scroll, wide) = (self.view(now), self.scroll.at(now), self.content());
         let still = self.feel.still;
         let rise = |born: f64, time: f64| if still { 1.0 } else { SETTLE.at(((now - born) / time).clamp(0.0, 1.0)) };
@@ -1327,6 +1550,11 @@ impl Popup {
                         What::Tag(text, color) => {
                             c.fill(rect(x, y, text.width + 14.0, text.height), text.height / 2.0, color.fade(0.16));
                             fonts.draw(c, text, x + 7.0, y, *color);
+                        }
+                        What::Saved(text, _) => fonts.draw(c, text, x, y, look.soft),
+                        What::Fresh(text) => {
+                            c.fill(rect(x - 6.0, y - 3.0, text.width + 12.0, text.height + 6.0), look.on.round(9.0).min(9.0), look.over.fade(fresh));
+                            fonts.draw(c, text, x, y, look.up);
                         }
                         What::Mark(text, color, drawing) => {
                             c.draw_line(drawing, place(x, y + text.height / 2.0 - 6.0, 1.0), 1.9, *color);
@@ -1447,7 +1675,7 @@ mod tests {
             self.say(Say::Question { text: text.into(), item, fresh, again: false, model: "sonnet".into(), effort: "medium".into() });
         }
         fn answer(&mut self, text: &str) {
-            self.say(Say::Answer { text: text.into(), failed: false });
+            self.say(Say::Answer { text: text.into(), failed: false, saved: None });
         }
         fn send(&mut self, input: Input) {
             self.p.input(self.now, input);
@@ -1705,11 +1933,12 @@ mod tests {
         t.show(true);
         assert_eq!(t.p.focus(), Some(Id::Text));
         let mut order = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..5 {
             t.key(Key::Tab, NONE);
             order.push(t.p.focus().unwrap());
         }
-        assert_eq!(order, [Id::Pick, Id::New, Id::Close, Id::Text]); // Send joins them once there is something to send
+        assert_eq!(order, [Id::Pick, Id::Past, Id::New, Id::Close, Id::Text]); // Send joins them once there is something to send
+        t.key(Key::Tab, SHIFT);
         t.key(Key::Tab, SHIFT);
         t.key(Key::Tab, SHIFT);
         t.key(Key::Tab, SHIFT);
@@ -1878,6 +2107,83 @@ mod tests {
         t.p.rescale(2.0, t.now);
         t.wait(400.0);
         assert!((size(&t) - 2.0 * before.0).abs() < 0.1 && (t.height() - before.1).abs() <= 1.0);
+    }
+
+    #[test]
+    fn past_chats_can_be_opened_and_deleted() {
+        for theme in &theme::THEMES {
+            let mut t = Test::new();
+            t.say(Say::Status(Box::new(crate::ui::Status { theme: theme.key, model: "sonnet".into(), effort: "medium".into(), ..Default::default() })));
+            t.show(true);
+            t.ask("one", None, false);
+            t.answer("First answer.");
+            t.wait(900.0);
+            let small = t.height();
+            t.click(Id::Past);
+            assert_eq!(t.out(), [Do::Past]);
+            let chats = |n: u64| (0..n).map(|i| Brief { id: 100 + i, title: format!("Chat {i} with a very long name that can't be shown in full in one line"), about: "just now".into() }).collect::<Vec<_>>();
+            t.say(Say::Past(chats(30)));
+            t.wait(500.0);
+            assert!(t.height() == 560.0 && t.p.thumb(t.now).is_some() && t.seen().is_empty(), "{theme:?}");
+            t.click(Id::Chat(1));
+            assert_eq!(t.out(), [Do::OpenPast(101)]);
+            t.click(Id::Forget(1));
+            assert_eq!(t.out(), [Do::Forget(Some(101))]);
+            t.click(Id::ForgetAll); // asks once more
+            t.click(Id::ForgetAll);
+            assert_eq!(t.out(), []);
+            t.wait(600.0);
+            t.click(Id::ForgetAll);
+            assert_eq!(t.out(), [Do::Forget(None)]);
+            t.p.focus_on(Id::Chat(0), true, t.now);
+            for _ in 0..40 {
+                t.key(Key::Down, NONE);
+            }
+            assert_eq!(t.p.focus(), Some(Id::Chat(29)));
+            t.key(Key::Delete, NONE);
+            t.key(Key::Enter, NONE);
+            assert_eq!(t.out(), [Do::Forget(Some(129)), Do::OpenPast(129)]);
+            let (w, h) = t.p.size(t.now);
+            let (mut pixels, mut shadows) = (vec![0u32; (w * h) as usize], Vec::new());
+            t.p.paint(&mut Canvas::new(&mut pixels, w as i32, h as i32, 1.0, &mut shadows), t.now);
+            t.say(Say::Past(Vec::new()));
+            assert!(!t.there(Id::ForgetAll) && t.p.nodes.iter().any(|n| n.name == "No past chats yet"));
+            t.key(Key::Escape, NONE); // back to the chat
+            t.wait(500.0);
+            assert!(t.p.is_open() && t.seen().contains("First answer.") && t.height() == small);
+
+            t.say(Say::Past(chats(2)));
+            let turn = |shown: &str, item: Option<(String, String, bool)>, answer: &str| PastTurn { shown: shown.into(), item, answer: answer.into(), model: "opus".into(), effort: "low".into(), ..Default::default() };
+            t.say(Say::Open(vec![turn("[A] Is this an upgrade?", Some(("A".into(), "b".into(), false)), A), turn("Why?", None, "Because.")]));
+            t.wait(500.0);
+            let seen = t.seen();
+            assert!(!seen.contains("First answer.") && seen.contains("Upgrade") && seen.contains("Why?") && seen.ends_with("Because."), "{seen}");
+            assert_eq!((t.note(), t.p.focus()), (String::new(), Some(Id::Text)));
+            t.ask("And?", None, false); // goes on from there
+            t.answer("So.");
+            t.wait(500.0);
+            assert_eq!(t.p.turns.len(), 3);
+            t.say(Say::Past(chats(2)));
+            t.ask("[x] upgrade", Some(("B", "")), true); // a question from the game comes first
+            assert!(t.p.past.is_none() && !t.there(Id::Chat(0)));
+        }
+    }
+
+    #[test]
+    fn a_saved_answer_says_so() {
+        let mut t = Test::new();
+        t.show(true);
+        t.ask("[x] upgrade", Some(("A", "b")), true);
+        t.say(Say::Answer { text: A.into(), failed: false, saved: Some("2 hours ago".into()) });
+        assert!(!t.there(Id::Fresh));
+        t.wait(1500.0);
+        assert!(t.p.nodes.iter().any(|n| n.name == "Saved answer, 2 hours ago"));
+        t.click(Id::Fresh);
+        assert_eq!(t.out(), [Do::Again]);
+        t.ask("[x] upgrade", Some(("B", "c")), true);
+        t.answer("KEEP | Ret | Same.");
+        t.wait(900.0);
+        assert!(!t.there(Id::Fresh));
     }
 
     #[test]

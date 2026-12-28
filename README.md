@@ -33,6 +33,7 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 - **Links in chat:** hover over an item or quest someone posted and press the key. No need to click it.
 - **Any question:** press the same key while not over any of those, type it, press Enter, then Ctrl+C.
 - **Bring the answers back:** Ctrl+Shift+Space, which you can change in the app's Settings.
+- **Past chats:** press the clock at the top of the popup to read or go on with your last 100 chats.
 
 ## Beta versions
 
@@ -41,6 +42,7 @@ In the app's settings, set **Updates** to **Beta** to get new versions before th
 ## Good to know
 
 - While the app is open and not paused, it checks everything you copy for the addon's marker. Unmarked text is dropped: not saved, logged or sent.
+- Questions from the addon and their answers are saved on your computer in `%LOCALAPPDATA%\Sagestone\past.json`, for past chats and saved answers. **Delete all** in the list of past chats clears it.
 - Blizzard has not approved the companion app. Use it at your own risk.
 
 ## Release it

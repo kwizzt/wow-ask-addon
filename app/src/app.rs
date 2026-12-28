@@ -3,7 +3,7 @@ use crate::ui::host::{self, post, Task};
 use crate::ui::popup::{Item, WIDTH};
 use crate::ui::{theme, Do, Say, Status};
 use crate::win::{Handle, Signal};
-use crate::{claude, old, protocol, setup, store, update, win};
+use crate::{claude, old, past, protocol, setup, store, update, win};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -26,6 +26,7 @@ struct Chat {
     used: bool, // clicked or summoned: stays until closed, and may be moved
     spot: Option<(i32, i32)>,
     paused: bool,
+    current: Option<u64>, // the past chat this one is kept as, once it has an answer
     last: Option<Asked>, // for asking again with another model
 }
 static CHAT: LazyLock<Mutex<Chat>> = LazyLock::new(|| Mutex::new(Chat { spot: store::load().spot, ..Default::default() }));
@@ -151,18 +152,24 @@ fn start(id: String, asked: Asked, again: bool) {
         let mut c = chat();
         c.asking = Some(id.clone());
         c.last = Some(asked);
+        if fresh && !again {
+            c.current = None; // each question from the game is a chat of its own in the list
+        }
         (c.history.clone(), c.round)
     };
-    say(Say::Question { text: shown, item, fresh, again, model: model.clone(), effort: effort.clone() });
+    say(Say::Question { text: shown.clone(), item: item.clone(), fresh, again, model: model.clone(), effort: effort.clone() });
     std::thread::spawn(move || {
-        let answer = claude::ask(&body, &history, &model, &effort, |progress| {
+        let key = past::key(&body, &history, &model, &effort, claude::SYSTEM);
+        let found = if again { None } else { past::find(&key) };
+        let (at, saved) = found.as_ref().map_or((0, None), |t| (t.at, Some(past::ago(t.at, past::now()))));
+        let answer = if let Some(found) = found { Ok(found.answer) } else { claude::ask(&body, &history, &model, &effort, |progress| {
             if chat().round == round {
                 say(match progress {
                     claude::Progress::Text(text) => Say::Partial(text),
                     claude::Progress::Searching => Say::Searching,
                 });
             }
-        });
+        }) };
         let mut c = chat();
         if c.round != round {
             return; // a new chat was started meanwhile
@@ -170,6 +177,11 @@ fn start(id: String, asked: Asked, again: bool) {
         c.asking = None;
         let failed = answer.is_err();
         if let Ok(text) = &answer {
+            let turn = past::Turn {
+                at: if saved.is_some() { at } else { past::now() }, key, shown, item: item.map(|i| (i.name, i.note, i.quest)), body: body.clone(),
+                answer: text.clone(), model, effort,
+            };
+            c.current = Some(past::add(c.current, turn, again));
             c.history.push((body, text.clone()));
             let extra = c.history.len().saturating_sub(HISTORY);
             c.history.drain(..extra);
@@ -177,7 +189,7 @@ fn start(id: String, asked: Asked, again: bool) {
         }
         let next = c.next.take();
         drop(c);
-        say(Say::Answer { text: answer.unwrap_or_else(|problem| problem), failed });
+        say(Say::Answer { text: answer.unwrap_or_else(|problem| problem), failed, saved });
         if let Some((id, body)) = next {
             begin(id, &body);
         }
@@ -252,7 +264,29 @@ fn new_chat() {
     c.asking = None;
     c.next = None;
     c.last = None;
+    c.current = None;
     c.round += 1;
+}
+
+/// Goes on with a past chat.
+fn open_past(id: u64) {
+    let Some(turns) = past::open(id) else { return host::tell(&Say::Past(past::list())) };
+    {
+        let mut c = chat();
+        let Some(last) = turns.last().filter(|_| c.asking.is_none()) else { return };
+        c.last = Some(Asked {
+            shown: last.shown.clone(), item: last.item.clone().map(|(name, note, quest)| Item { name, note, quest }), body: last.body.clone(), fresh: false,
+        });
+        c.history = turns.iter().skip(turns.len().saturating_sub(HISTORY)).map(|t| (t.body.clone(), t.answer.clone())).collect();
+        c.current = Some(id);
+        c.round += 1;
+    }
+    host::tell(&Say::Open(turns));
+}
+
+fn forget(id: Option<u64>) {
+    past::forget(id);
+    host::tell(&Say::Past(past::list()));
 }
 
 // ---- the settings window ----
@@ -430,6 +464,9 @@ fn act(wish: Do) {
         Do::Typed(text) => typed(&text),
         Do::Again => again(),
         Do::NewChat => new_chat(),
+        Do::Past => host::tell(&Say::Past(past::list())),
+        Do::OpenPast(id) => open_past(id),
+        Do::Forget(id) => forget(id),
         Do::Settings => post(Task::OpenSettings),
         Do::Choose(what, value) => choose(what, value),
         Do::Claude(what) => about_claude(what),

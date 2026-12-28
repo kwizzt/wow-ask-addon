@@ -76,7 +76,11 @@ pub fn set(key: &str, value: Value) {
 }
 
 fn write_file(v: &Value) {
-    let path = folder().join("settings.json");
+    write("settings.json", v);
+}
+
+pub fn write(name: &str, v: &Value) {
+    let path = folder().join(name);
     let _ = std::fs::create_dir_all(folder());
     // Write beside it first, so a crash can't leave half a file.
     let beside = path.with_extension("new");

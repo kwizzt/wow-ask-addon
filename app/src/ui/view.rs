@@ -17,6 +17,13 @@ pub enum Id {
     Pick,
     Newer,
     New,
+    Past,
+    PastNote,
+    Chat(usize), // in the list of past chats
+    Forget(usize),
+    ForgetAll,
+    Saved(usize), // that an answer was given before
+    Fresh,
     Close,
     Words(usize), // an answer's text, which can be chosen and copied
     Said(usize, usize),

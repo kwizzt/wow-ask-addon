@@ -11,7 +11,7 @@ pub mod text;
 pub mod theme;
 pub mod view;
 
-use crate::{setup, update};
+use crate::{past, setup, update};
 use popup::Item;
 
 /// How this computer likes things to move.
@@ -30,7 +30,12 @@ pub enum Say {
     Question { text: String, item: Option<Item>, fresh: bool, again: bool, model: String, effort: String },
     Searching,
     Partial(String),
-    Answer { text: String, failed: bool },
+    /// `saved` is how long ago, for an answer that was given before.
+    Answer { text: String, failed: bool, saved: Option<String> },
+    /// The list of past chats, to be shown.
+    Past(Vec<past::Brief>),
+    /// A past chat, to go on with.
+    Open(Vec<past::Turn>),
     Newer(Option<String>),
     Notice(String),
     Status(Box<Status>),
@@ -47,6 +52,9 @@ pub enum Do {
     Typed(String),
     Again,
     NewChat,
+    Past,
+    OpenPast(u64),
+    Forget(Option<u64>), // one past chat, or all
     Settings,
     /// The popup's top edge was taken, at this place in the popup.
     Drag(f64, f64),

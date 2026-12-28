@@ -3,6 +3,7 @@
 import json
 import winreg
 import uiautomation as auto
+from _ctypes import COMError
 
 auto.SetGlobalSearchTimeout(5)
 u.VkKeyScanW.restype = ctypes.c_short
@@ -16,8 +17,13 @@ def handle(title):
 
 def parts(title):
     """Everything a screen reader finds in a window: name, value, kind, and the thing itself."""
-    root = auto.ControlFromHandle(window(title))
-    return [(c.Name, c) for c, _ in auto.WalkControl(root, maxDepth=4)]
+    for attempt in range(20):
+        try:
+            root = auto.ControlFromHandle(window(title))
+            return [(c.Name, c) for c, _ in auto.WalkControl(root, maxDepth=4)]
+        except COMError:  # something went away while it was being read, as words do while an answer flows in
+            time.sleep(0.1)
+    raise SystemExit("FAILED: %s can't be read" % title)
 
 
 def names_in(title):
@@ -213,6 +219,41 @@ assert (box().left, box().top) == (moved.left, moved.top), "it did not come back
 press(0x1B)
 wait("Esc hides it again", lambda: not shown(), 3)
 print("ok    dragged, and stays there")
+
+# ---- the same question again, and past chats ----
+ring = "Question: [Old Ring] What is this item?\n\nLinked item (ID 7):\nOld Ring\n\nCharacter: level 54 Human Paladin\nZone: %s\nEquipped gear: %s"
+answered = lambda: "It is better." in names_in(OVERLAY) and not any(w in names_in(OVERLAY) for w in ("Thinking", "Answering"))
+count = len(asked())
+copy(block(90, ring % ("Westfall", "Old Helm")))
+wait("a new question is asked", lambda: len(asked()) == count + 1)
+wait("and answered", answered)
+assert "Saved answer" not in names_in(OVERLAY)
+copy(block(91, ring % ("Duskwood", "Old Helm")))
+wait("the same one gets its saved answer", lambda: "Saved answer, " in names_in(OVERLAY))
+time.sleep(0.6)
+assert len(asked()) == count + 1, "Claude was asked again"
+picture("saved answer")
+copy(block(92, ring % ("Duskwood", "New Helm")))
+wait("new gear needs a new answer", lambda: len(asked()) == count + 2)
+wait("which comes", answered)
+time.sleep(0.6)
+hit(OVERLAY, "Past chats")
+wait("the past chats are listed", lambda: "Delete all" in names_in(OVERLAY), 5)
+time.sleep(0.4)
+assert "slow one?, " in names_in(OVERLAY), names_in(OVERLAY)
+picture("past chats")
+hit(OVERLAY, "slow one?*")
+wait("one opens", lambda: "Western Plaguelands." in names_in(OVERLAY) and "Delete all" not in names_in(OVERLAY), 5)
+hit(OVERLAY, "Your question")
+type_in("go on")
+press(0x0D)
+wait("and goes on", lambda: len(asked()) == count + 3)
+assert "Question: slow one?" in asked()[-1] and "Old Ring" not in asked()[-1], repr(asked()[-1])
+wait("with an answer", lambda: names_in(OVERLAY).endswith("Send") or "Thinking" not in names_in(OVERLAY))
+time.sleep(1.5)
+press(0x1B)
+wait("Esc hides it after that", lambda: not shown(), 3)
+print("ok    saved answers and past chats")
 
 # ---- the settings ----
 u.PostMessageW(handle(HUB), TRAY, 0, 0x400)  # a click on the icon by the clock

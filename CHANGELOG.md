@@ -1,5 +1,11 @@
 # Changes
 
+## 0.18.0
+
+- Past chats: the clock at the top of the popup lists your last 100 chats. Open one to read it or go on with it, or delete it. They're kept on your computer only.
+- The same question within 3 days gets its saved answer right away, without using your plan. It says so below the answer, with a button to ask again. A change in your gear, equipment sets, level or quest progress counts as a new question.
+- New chat is now a plus at the top of the popup.
+
 ## 0.17.2
 
 - The popup's window is now exactly as large as what you see. The invisible edge around it, which got in the way of clicks on the game, is gone, and so is the soft shadow that needed it.
