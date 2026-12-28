@@ -44,6 +44,8 @@ pub enum Task {
     Claude { state: String, problem: String },
     KeysProblem(String),
     InstallFailed(String),
+    /// All versions, unless they couldn't be read.
+    Versions(Option<Vec<crate::update::Update>>),
     /// How moving to another folder goes, and whether that is bad.
     Moving(String, bool),
     Checked(bool),
@@ -312,6 +314,7 @@ fn tasks() {
             Task::Claude { state, problem } => in_settings(|s, now| s.claude(now, &state, &problem)),
             Task::KeysProblem(problem) => in_settings(|s, now| s.keys_problem(now, &problem)),
             Task::InstallFailed(problem) => in_settings(|s, now| s.install_failed(now, &problem)),
+            Task::Versions(all) => in_settings(|s, now| s.versions(now, all)),
             Task::Moving(words, bad) => in_settings(|s, now| s.moving(now, &words, bad)),
             Task::Checked(reached) => in_settings(|s, now| s.checked(now, reached)),
             Task::OpenSettings => open_settings(),

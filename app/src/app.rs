@@ -48,6 +48,7 @@ struct Asked {
 struct Around {
     addon: setup::Addon,
     update: Option<update::Update>,
+    versions: Vec<update::Update>, // as last listed
     shortcut_taken: bool,
     updating: bool,
 }
@@ -296,11 +297,16 @@ pub fn status() -> Status {
     let paused = chat().paused;
     let around = around();
     Status {
-        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, beta: saved.beta, keys: saved.keys, moved: saved.spot.is_some(),
+        version: env!("CARGO_PKG_VERSION").into(), model: saved.model, effort: saved.effort, theme: theme::named(&saved.theme).key, beta: saved.beta, stay: staying(&saved), keys: saved.keys, moved: saved.spot.is_some(),
         paused, startup: win::starts_with_windows(), addon: around.addon.clone(), update: around.update.clone(),
         shortcut_taken: around.shortcut_taken, updating: around.updating,
         place: place().map(|p| p.display().to_string()).unwrap_or_default(),
     }
+}
+
+/// Whether this is an older version that was picked in the settings.
+fn staying(saved: &store::Settings) -> bool {
+    saved.stay == env!("CARGO_PKG_VERSION")
 }
 
 /// The folder this app is in.
@@ -397,25 +403,50 @@ fn look_for_update() -> Result<(), String> {
     }
     around().update = found.clone();
     status_changed();
-    say(Say::Newer(found.map(|u| u.version)));
+    say(Say::Newer(found.filter(|_| !staying(&store::load())).map(|u| u.version)));
     Ok(())
 }
 
-fn install_update() {
-    let found = {
+fn list_versions() {
+    std::thread::spawn(|| {
+        let found = update::versions().ok().filter(|all| !all.is_empty());
+        around().versions = found.clone().unwrap_or_default();
+        post(Task::Versions(found));
+    });
+}
+
+/// Installs the update, or the version that was picked.
+fn install_update(picked: Option<String>) {
+    let (found, stay) = {
         let mut around = around();
         if around.updating {
             return;
         }
         around.updating = true;
-        around.update.clone()
+        let beta = store::load().beta;
+        match &picked {
+            None => (around.update.clone(), Value::Null),
+            Some(version) => {
+                let newest = around.versions.iter().find(|u| beta || u.finished()).is_some_and(|u| u.version == *version);
+                (around.versions.iter().find(|u| u.version == *version).cloned(), if newest { Value::Null } else { json!(version) })
+            }
+        }
     };
+    status_changed();
     std::thread::spawn(move || {
-        let done = found.ok_or("There is no update.".to_string()).and_then(|u| update::install(&u));
+        let done = found.ok_or("There is no update.".to_string()).and_then(|u| {
+            update::install(&u, || {
+                store::set("stay", stay);
+                if u.has_wide_edge() {
+                    store::unfit_spot(win::scale_at);
+                }
+            })
+        });
         around().updating = false;
         match done {
             Ok(()) => post(Task::Quit), // the installer opens the new version
             Err(problem) => {
+                store::fit_spot(win::scale_at);
                 post(Task::InstallFailed(problem));
                 status_changed();
             }
@@ -479,7 +510,9 @@ fn act(wish: Do) {
         Do::Relocate => relocate(),
         Do::TryPopup => post(Task::Summon),
         Do::CheckUpdate => { std::thread::spawn(|| post(Task::Checked(look_for_update().is_ok()))); }
-        Do::InstallUpdate => install_update(),
+        Do::InstallUpdate => install_update(None),
+        Do::Versions => list_versions(),
+        Do::InstallVersion(version) => install_update(Some(version)),
         Do::Drag(..) | Do::Copy(_) | Do::Paste => {} // about windows only
     }
 }

@@ -4,6 +4,7 @@
 
 - Past chats: the clock at the top of the popup lists your last 100 chats. Open one to read it or go on with it, or delete it. They're kept on your computer only.
 - The same question within 12 hours gets its saved answer right away, without using your plan. It says so below the answer, with a button to ask again. A change in your gear, equipment sets, level or quest progress counts as a new question.
+- Pick a version: under **Updates** in the settings, **Choose** lists the versions in your channel, and you can install any of them, older ones too. Stable lists finished versions, Beta lists all of them.
 - New chat is now a plus at the top of the popup.
 
 ## 0.17.2

@@ -39,6 +39,8 @@ The app isn't signed, so Windows may warn about an unknown publisher (**More inf
 
 In the app's settings, set **Updates** to **Beta** to get new versions before they're fully tested. Switch back to **Stable** any time: you keep the beta you have until a newer finished version is out.
 
+To go to one particular version, press **Choose** under **Updates**. The list starts at 0.17.0-beta.4, because older ones had another name and would leave two copies.
+
 ## Good to know
 
 - While the app is open and not paused, it checks everything you copy for the addon's marker. Unmarked text is dropped: not saved, logged or sent.

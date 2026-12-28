@@ -5,12 +5,14 @@ use super::text::{Fonts, Text};
 use super::theme::{self, Face, THEMES};
 use super::view::*;
 use super::{Do, Feel, Status};
+use crate::{past, update::Update};
 use serde_json::{json, Value};
 use std::rc::Rc;
 
 pub const SIZE: (f64, f64) = (460.0, 820.0);
 pub const LEAST: (f64, f64) = (420.0, 420.0);
 const CHANNELS: [&str; 2] = ["stable", "beta"];
+const FEW: usize = 5; // versions listed before you ask for more
 const NOTES: f64 = 130.0; // the most room for an update's notes, which scroll beyond that
 
 /// The words for a key, by its Windows number.
@@ -50,6 +52,14 @@ fn claude_looks(state: &str) -> (Mark, &'static str, Option<(&'static str, bool)
         "works" => (Mark::Good, "Works. Claude answered.", Some(("Test", false))),
         _ => (Mark::Busy, "Checking...", None),
     }
+}
+
+/// The list of versions under "Updates".
+enum Versions {
+    Closed,
+    Loading,
+    Failed,
+    Open(Vec<Update>),
 }
 
 enum Item {
@@ -92,6 +102,9 @@ pub struct Settings {
     update_words: Option<String>, // in place of the notes: how installing goes
     update_failed: bool,
     check_words: (String, bool),
+    versions: Versions,
+    more: bool, // all of them, not just a few
+    picked: Option<(String, String, bool)>, // a version, how installing it goes, and whether that is bad
     place_words: (String, bool), // in place of the folder: how moving goes
     size: (f64, f64),
     items: Vec<Item>,
@@ -113,7 +126,7 @@ impl Settings {
     pub fn new(fonts: Fonts, feel: Feel) -> Settings {
         let mut made = Settings {
             fonts, out: Vec::new(), nodes: Vec::new(), feel, now: Status::default(), claude: "checking".into(), claude_problem: String::new(),
-            capturing: false, keys_problem: String::new(), update_words: None, update_failed: false, check_words: Default::default(), place_words: Default::default(),
+            capturing: false, keys_problem: String::new(), update_words: None, update_failed: false, check_words: Default::default(), versions: Versions::Closed, more: false, picked: None, place_words: Default::default(),
             size: SIZE, items: Vec::new(), tall: 0.0, scroll: Anim::still(0.0), notes_scroll: 0.0, notes_most: 0.0, glow: Glow::default(),
             focus: None, ringed: false, focused: false, press: None, grip: None, mouse: None, switches: [Anim::still(0.0); 2],
         };
@@ -152,8 +165,19 @@ impl Settings {
     }
 
     pub fn install_failed(&mut self, now: f64, problem: &str) {
-        self.update_words = Some(problem.into());
-        self.update_failed = true;
+        if let Some((_, words, bad)) = self.picked.as_mut().filter(|p| !p.2) {
+            (*words, *bad) = (problem.into(), true);
+        } else {
+            self.update_words = Some(problem.into());
+            self.update_failed = true;
+        }
+        self.lay_out(now);
+    }
+
+    pub fn versions(&mut self, now: f64, all: Option<Vec<Update>>) {
+        if !matches!(self.versions, Versions::Closed) {
+            self.versions = all.map_or(Versions::Failed, Versions::Open);
+        }
         self.lay_out(now);
     }
 
@@ -270,6 +294,44 @@ impl Settings {
             y += tall;
         }
         y + 14.0 - b.y
+    }
+
+    /// The versions the channel has, for the list. Stable has the finished ones, Beta has them all.
+    fn listed(&self) -> Vec<Update> {
+        let Versions::Open(all) = &self.versions else { return Vec::new() };
+        all.iter().filter(|u| self.now.beta || u.finished()).cloned().collect()
+    }
+
+    /// The version in use, and under it the others when they are asked for.
+    fn version_rows(&mut self, x: f64, from: f64, wide: f64) -> f64 {
+        let (s, mut y) = (self.now.clone(), from);
+        let action = |id, words: &str, off| Action { id, words: words.into(), look: Look::Plain, off };
+        let (words, bad) = match self.versions {
+            Versions::Loading => ("Getting the list...".into(), false),
+            Versions::Failed => ("Couldn't reach GitHub. Try again later.".into(), true),
+            _ if s.stay => (format!("{}. You picked it, so the popup doesn't mention newer ones.", s.version), false),
+            _ => (s.version.clone(), false),
+        };
+        let toggle = if matches!(self.versions, Versions::Closed | Versions::Failed) { "Choose" } else { "Hide" };
+        y += self.worded(rect(x, y, wide, 0.0), false, None, "Version", Id::VersionsNote, &words, bad, &[action(Id::Versions, toggle, false)]);
+        let listed = self.listed();
+        let shown = if self.more { listed.len() } else { listed.len().min(FEW) };
+        let busy = s.updating || self.picked.as_ref().is_some_and(|p| !p.2);
+        for (i, version) in listed.iter().take(shown).enumerate() {
+            let (words, bad) = match self.picked.as_ref().filter(|p| p.0 == version.version) {
+                Some((_, words, bad)) => (words.clone(), *bad),
+                None => (format!("{} \u{B7} {}", past::ago(version.at, past::now()), version.first_note()), false),
+            };
+            let current = version.version == s.version;
+            let name = if current { format!("{} (installed)", version.version) } else { version.version.clone() };
+            let actions = if current { vec![] } else { vec![action(Id::Release(i), "Install", busy)] };
+            y += self.worded(rect(x, y, wide, 0.0), false, None, &name, Id::ReleaseNote(i), &words, bad, &actions);
+        }
+        if shown < listed.len() {
+            let words = format!("{} more", listed.len() - shown);
+            y += self.worded(rect(x, y, wide, 0.0), false, None, "Older versions", Id::Label(3), &words, false, &[action(Id::MoreReleases, "Show all", false)]);
+        }
+        y - from
     }
 
     /// The themes, each as a small sample of itself.
@@ -420,6 +482,7 @@ impl Settings {
             "Beta gives you new versions early, before they're fully tested."
         };
         y += self.choice(rect(x, y, wide, 0.0), true, "Updates", Id::Channel, &CHANNELS, CHANNELS[usize::from(s.beta)], Some(help));
+        y += self.version_rows(x, y, wide);
         let (words, bad) = self.place_words.clone();
         let words = if words.is_empty() { s.place.clone() } else { words };
         let mut actions = [button(Id::PlaceOpen, "Open", Look::Plain), button(Id::PlaceMove, "Move", Look::Plain)];
@@ -599,6 +662,23 @@ impl Settings {
                 self.check_words = ("Checking...".into(), false);
                 (self.update_words, self.update_failed) = (None, false);
                 self.out.push(Do::Choose("channel", CHANNELS[i].into()));
+            }
+            Id::Versions => {
+                self.more = false;
+                self.picked = self.picked.take().filter(|p| !p.2); // an old problem is gone, a download goes on
+                if matches!(self.versions, Versions::Closed | Versions::Failed) {
+                    self.versions = Versions::Loading;
+                    self.out.push(Do::Versions);
+                } else {
+                    self.versions = Versions::Closed;
+                }
+            }
+            Id::MoreReleases => self.more = true,
+            Id::Release(i) => {
+                if let Some(version) = self.listed().get(i).map(|u| u.version.clone()) {
+                    self.picked = Some((version.clone(), "Downloading. Sagestone closes and opens again by itself.".into(), false));
+                    self.out.push(Do::InstallVersion(version));
+                }
             }
             Id::Check => {
                 self.check_words = ("Checking...".into(), false);
@@ -784,9 +864,9 @@ mod tests {
         for (id, wish) in [
             (Id::Theme(4), Do::Choose("theme", "forge".into())), (Id::Model(2), Do::Choose("model", "opus".into())), (Id::Effort(4), Do::Choose("effort", "max".into())), (Id::AddonGo, Do::ChooseWow),
             (Id::Spot, Do::Choose("spot", Value::Null)), (Id::Try, Do::TryPopup), (Id::Paused, Do::Choose("paused", true.into())),
-            (Id::Startup, Do::Choose("startup", true.into())), (Id::Channel(1), Do::Choose("channel", "beta".into())), (Id::PlaceOpen, Do::OpenPlace), (Id::PlaceMove, Do::Relocate), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
+            (Id::Startup, Do::Choose("startup", true.into())), (Id::Channel(1), Do::Choose("channel", "beta".into())), (Id::Versions, Do::Versions), (Id::PlaceOpen, Do::OpenPlace), (Id::PlaceMove, Do::Relocate), (Id::Check, Do::CheckUpdate), (Id::ClaudeGo, Do::Claude("test")),
         ] {
-            if matches!(id, Id::Channel(_) | Id::PlaceOpen | Id::PlaceMove | Id::Check) {
+            if matches!(id, Id::Channel(_) | Id::Versions | Id::PlaceOpen | Id::PlaceMove | Id::Check) {
                 s.input(0.0, Input::Key(Key::End, NONE));
             }
             assert_eq!(click(&mut s, id), [wish]);
@@ -867,15 +947,15 @@ mod tests {
         let mut s = new(|_| {});
         s.resize(0.0, (460.0, 430.0));
         let mut order = Vec::new();
-        for _ in 0..13 {
+        for _ in 0..14 {
             s.input(0.0, Input::Key(Key::Tab, NONE));
             let id = s.focus().unwrap();
             let b = s.nodes.iter().find(|n| n.id == id).unwrap().area;
             assert!(b.y >= 0.0 && b.bottom() <= 430.0, "{id:?} was scrolled into view");
             order.push(id);
         }
-        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Channel(0), Id::PlaceOpen, Id::PlaceMove, Id::Check]);
-        for _ in 0..9 {
+        assert_eq!(order, [Id::ClaudeGo, Id::AddonGo, Id::Startup, Id::Paused, Id::Theme(0), Id::Model(1), Id::Effort(1), Id::Keys, Id::Try, Id::Channel(0), Id::Versions, Id::PlaceOpen, Id::PlaceMove, Id::Check]);
+        for _ in 0..10 {
             s.input(0.0, Input::Key(Key::Tab, Held { shift: true, ..NONE }));
         }
         s.input(0.0, Input::Key(Key::Space, NONE));
@@ -923,6 +1003,40 @@ mod tests {
         s.status(0.0, &status);
         s.input(0.0, Input::Key(Key::End, NONE));
         assert!(click(&mut s, Id::PlaceMove).is_empty() && told(&s, Id::PlaceNote).contains("Moving to D:")); // once is enough
+    }
+
+    #[test]
+    fn going_to_another_version() {
+        let all = || Some(["1.3.0-beta.2", "1.3.0-beta.1", "1.2.3", "1.2.2", "1.2.1", "1.2.0", "1.1.0", "1.0.0"].map(|v| pretend_update(v, "- Something new")).to_vec());
+        let names = |s: &Settings| s.nodes.iter().filter(|n| matches!(n.id, Id::ReleaseNote(_))).map(|n| n.name.split(':').next().unwrap().to_string()).collect::<Vec<_>>();
+        for theme in &THEMES {
+            let mut s = new(|s| (s.theme, s.beta) = (theme.key, true));
+            s.resize(0.0, (420.0, 2400.0));
+            s.versions(0.0, all()); // nobody asked
+            assert!(names(&s).is_empty());
+            assert_eq!(click(&mut s, Id::Versions), [Do::Versions]);
+            assert!(told(&s, Id::VersionsNote).contains("Getting"));
+            s.versions(0.0, None);
+            assert!(told(&s, Id::VersionsNote).contains("Couldn't reach"));
+            assert_eq!(click(&mut s, Id::Versions), [Do::Versions]);
+            s.versions(0.0, all());
+            assert_eq!(names(&s), ["1.3.0-beta.2", "1.3.0-beta.1", "1.2.3 (installed)", "1.2.2", "1.2.1"]);
+            assert!(!s.nodes.iter().any(|n| n.id == Id::Release(2)) && s.nodes.iter().all(|n| n.area.right() <= 420.0));
+            click(&mut s, Id::MoreReleases);
+            assert!(names(&s).len() == 8 && !s.nodes.iter().any(|n| n.id == Id::MoreReleases));
+            assert_eq!(click(&mut s, Id::Release(1)), [Do::InstallVersion("1.3.0-beta.1".into())]);
+            assert!(told(&s, Id::ReleaseNote(1)).contains("Downloading") && click(&mut s, Id::Release(3)).is_empty()); // one at a time
+            s.install_failed(0.0, "The download was damaged. Try again.");
+            assert!(told(&s, Id::ReleaseNote(1)).contains("damaged") && s.update_words.is_none());
+            // Stable has only the finished ones.
+            let status = Status { beta: false, stay: true, ..s.now.clone() };
+            s.status(0.0, &status);
+            assert_eq!(names(&s)[..2], ["1.2.3 (installed)", "1.2.2"]);
+            assert!(told(&s, Id::VersionsNote).contains("You picked it"));
+            assert_eq!(click(&mut s, Id::Release(1)), [Do::InstallVersion("1.2.2".into())]);
+            click(&mut s, Id::Versions);
+            assert!(names(&s).is_empty());
+        }
     }
 
     #[test]

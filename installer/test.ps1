@@ -45,9 +45,17 @@ $start = Get-ItemProperty $run
 Check 'it still starts with Windows, under its new name' (($start.Sagestone -eq "`"$exe`" --hidden") -and -not $start.'Ask Claude')
 Remove-ItemProperty $run Sagestone
 
+# Back to an older version, picked in the settings, while it is running. The update after it brings this one back.
+Invoke-WebRequest 'https://github.com/kwizzt/wow-ask-addon/releases/download/v0.17.0/SagestoneSetup.exe' -OutFile dist\older.exe
+Setup 'dist\older.exe' '/RELAUNCH=1'
+Wait-For 'the older version opens' { Running }
+Wait-For 'it puts its own addon in' { (Get-Content "$addon\Sagestone.toc" -Raw) -match '## Version: 0\.17\.0\s' }
+Check 'settings are kept when going back' ((Get-Content "$app\settings.json" -Raw) -match 'opus')
+
 # Its own update, while it is running.
 Setup 'dist\SagestoneSetup.exe' '/RELAUNCH=1'
 Wait-For 'it opens again after an update' { Running }
+Wait-For 'the addon is this version again' { Current }
 Start-Sleep 5
 Stop-Process -Name Sagestone -Force
 Start-Sleep 2

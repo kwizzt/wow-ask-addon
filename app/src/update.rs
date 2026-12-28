@@ -13,6 +13,7 @@ const FILE: &str = "SagestoneSetup.exe";
 pub struct Update {
     pub version: String,
     pub notes: String,
+    pub at: u64, // when it came out
     url: String,
     digest: String,
 }
@@ -21,8 +22,55 @@ pub struct Update {
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Update {
     pub fn pretend(version: &str, notes: &str) -> Update {
-        Update { version: version.into(), notes: notes.into(), url: String::new(), digest: String::new() }
+        Update { version: version.into(), notes: notes.into(), at: 0, url: String::new(), digest: String::new() }
     }
+}
+
+impl Update {
+    pub fn finished(&self) -> bool {
+        !self.version.contains('-')
+    }
+
+    /// The first thing that is new in it, in one line.
+    pub fn first_note(&self) -> String {
+        let line = self.notes.lines().map(|l| l.trim_start_matches(['-', ' '])).find(|l| !l.is_empty()).unwrap_or_default();
+        if line.chars().count() <= 90 { line.into() } else { line.chars().take(88).collect::<String>().rsplit_once(' ').map_or("", |(whole, _)| whole).to_string() + "\u{2026}" }
+    }
+
+    /// Whether it still puts the popup's place at the corner of an empty edge around it.
+    pub fn has_wide_edge(&self) -> bool {
+        number(&self.version) < Some(([0, 17, 2], 0))
+    }
+}
+
+/// Before this one the program had another name and kept its settings elsewhere, so going back further would leave two of it.
+const OLDEST: &str = "0.17.0-beta.4";
+
+/// "2026-12-27T22:34:25Z" in milliseconds since 1970.
+fn moment(text: &str) -> Option<u64> {
+    let part = |from: usize, to: usize| text.get(from..to)?.parse::<u64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    if year < 1970 || !(1..=12).contains(&month) || day == 0 {
+        return None;
+    }
+    let (y, m) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) }; // years that start in March
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day - 1 - 719_468;
+    Some((days * 86_400 + part(11, 13)? * 3600 + part(14, 16)? * 60 + part(17, 19)?) * 1000)
+}
+
+/// Every version you can go to, the newest first.
+fn all(releases: &Value) -> Vec<Update> {
+    let mut all: Vec<Update> = releases.as_array().into_iter().flatten().filter(|r| r["draft"] != true).filter_map(details)
+        .filter(|u| number(&u.version).is_some() && number(&u.version) >= number(OLDEST)).collect();
+    all.sort_by_key(|u| std::cmp::Reverse(number(&u.version)));
+    all
+}
+
+pub fn versions() -> Result<Vec<Update>, String> {
+    let file = folder()?.join("versions.json");
+    fetch(&format!("https://api.github.com/repos/{REPO}/releases?per_page=100"), 5_000_000, &file)?;
+    let text = std::fs::read(file).map_err(|e| e.to_string())?;
+    Ok(all(&serde_json::from_slice(&text).map_err(|e| e.to_string())?))
 }
 
 /// "1.2.0-beta.3" comes before "1.2.0", and after "1.2.0-beta.2".
@@ -48,6 +96,7 @@ fn details(release: &Value) -> Option<Update> {
     Some(Update {
         version: version.trim_start_matches('v').to_string(),
         notes: release["body"].as_str().unwrap_or("").trim().chars().take(1500).collect(),
+        at: release["published_at"].as_str().and_then(moment).unwrap_or(0),
         url: asset["browser_download_url"].as_str().filter(|u| u.starts_with(&home))?.to_string(),
         digest: asset["digest"].as_str()?.strip_prefix("sha256:")?.to_string(),
     })
@@ -85,9 +134,11 @@ pub fn find(beta: bool) -> Result<Option<Update>, String> {
     Ok(if beta { newest(&found, env!("CARGO_PKG_VERSION")) } else { read(&found, env!("CARGO_PKG_VERSION")) })
 }
 
-/// Starts the new version's installer, which replaces this app once it has closed.
-pub fn install(update: &Update) -> Result<(), String> {
-    start(&download(update)?, None)
+/// Starts that version's installer, which replaces this app once it has closed. `before` runs once it is downloaded.
+pub fn install(update: &Update, before: impl FnOnce()) -> Result<(), String> {
+    let installer = download(update)?;
+    before();
+    start(&installer, None)
 }
 
 /// Puts this same version into another folder, with its own installer. That also moves the shortcuts and
@@ -146,6 +197,21 @@ mod tests {
         assert_eq!(read(&release("nightly", good, json!("sha256:ab")), "0.9.0"), None);
         assert_eq!(read(&release("v1.0.0", "https://evil.example/x.exe", json!("sha256:ab")), "0.9.0"), None);
         assert_eq!(read(&release("v1.0.0", good, Value::Null), "0.9.0"), None);
+    }
+
+    #[test]
+    fn lists_the_versions_you_can_go_to() {
+        let release = |version: &str, draft: bool| json!({"tag_name": format!("v{version}"), "draft": draft, "body": "\n- First.\n- Second.", "published_at": "2026-12-27T22:34:25Z",
+            "assets": [{"name": FILE, "digest": "sha256:ab", "browser_download_url": format!("https://github.com/kwizzt/wow-ask-addon/releases/download/v{version}/{FILE}")}]});
+        let mut broken = release("0.18.1", false);
+        broken["assets"] = json!([]);
+        let found = all(&json!([release("0.17.0", false), release("0.18.0-beta.2", false), release("0.18.0-beta.10", false), release("0.16.0", false),
+            release("0.17.0-beta.3", false), release("0.17.0-beta.4", false), release("0.19.0", true), broken, release("nightly", false)]));
+        assert_eq!(found.iter().map(|u| u.version.as_str()).collect::<Vec<_>>(), ["0.18.0-beta.10", "0.18.0-beta.2", "0.17.0", "0.17.0-beta.4"]);
+        assert_eq!((found[0].finished(), found[2].finished(), found[0].has_wide_edge(), found[2].has_wide_edge()), (false, true, false, true));
+        assert_eq!((found[0].first_note(), found[0].at), ("First.".into(), 1_798_410_865_000));
+        assert_eq!((moment("1970-01-01T00:00:00Z"), moment("2028-02-29T00:00:01Z"), moment("soon")), (Some(0), Some(1_835_395_201_000), None));
+        assert!(all(&json!({"message": "rate limit"})).is_empty());
     }
 
     #[test]

@@ -68,6 +68,8 @@ pub enum Do {
     TryPopup,
     CheckUpdate,
     InstallUpdate,
+    Versions, // get the list of them
+    InstallVersion(String),
 }
 
 /// The settings and everything around them, as the windows show it.
@@ -78,6 +80,7 @@ pub struct Status {
     pub effort: String,
     pub theme: &'static str,
     pub beta: bool,
+    pub stay: bool, // on an older version that was picked
     pub keys: (u32, u32),
     pub moved: bool,
     pub paused: bool,

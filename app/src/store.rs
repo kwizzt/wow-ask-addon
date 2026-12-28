@@ -15,6 +15,7 @@ pub struct Settings {
     pub model: String,
     pub effort: String,
     pub theme: String,
+    pub stay: String, // an older version that was picked, so newer ones aren't announced
     pub beta: bool, // whether new versions are offered before they are finished
     pub keys: (u32, u32), // held keys (1 Alt, 2 Ctrl, 4 Shift) and the key itself
     pub spot: Option<(i32, i32)>,
@@ -40,6 +41,7 @@ fn from(v: &Value) -> Settings {
         model: pick("model", &MODELS, "sonnet"),
         effort: pick("effort", &EFFORTS, "medium"),
         theme: pick("theme", &THEMES, "midnight"),
+        stay: v["stay"].as_str().unwrap_or_default().into(),
         beta: v["channel"] == "beta",
         keys: keys.filter(|k| usable(*k)).unwrap_or((6, 0x20)), // Ctrl+Shift+Space
         spot: pair("spot").and_then(|(x, y)| Some((i32::try_from(x).ok()?, i32::try_from(y).ok()?))),
@@ -66,6 +68,23 @@ fn fit(v: &mut Value, scale_at: impl Fn(i32, i32) -> f64) {
         v["spot"] = json!([x.saturating_add((24.0 * scale).round() as i32), y.saturating_add((16.0 * scale).round() as i32)]);
     }
     v["fitted"] = json!(true);
+}
+
+/// The other way around, before going back to a version from then.
+pub fn unfit_spot(scale_at: impl Fn(i32, i32) -> f64) {
+    let mut v = read_file();
+    if v["fitted"] == true {
+        unfit(&mut v, scale_at);
+        write_file(&v);
+    }
+}
+
+fn unfit(v: &mut Value, scale_at: impl Fn(i32, i32) -> f64) {
+    if let Some((x, y)) = from(v).spot {
+        let scale = scale_at(x.saturating_add(200), y.saturating_add(40));
+        v["spot"] = json!([x.saturating_sub((24.0 * scale).round() as i32), y.saturating_sub((16.0 * scale).round() as i32)]);
+    }
+    v["fitted"] = json!(false);
 }
 
 /// Changes one thing and leaves the rest of the file as it was.
@@ -101,6 +120,8 @@ mod tests {
         let mut v = json!({"spot": [100, 50]});
         fit(&mut v, |_, _| 1.5);
         assert_eq!(from(&v).spot, Some((136, 74)));
+        unfit(&mut v, |_, _| 1.5);
+        assert_eq!(v, json!({"spot": [100, 50], "fitted": false}));
         let mut v = json!({"spot": null});
         fit(&mut v, |_, _| 1.0);
         assert_eq!((from(&v).spot, &v["fitted"]), (None, &json!(true)));
