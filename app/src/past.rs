@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 const MOST: usize = 100; // chats kept
 const HOUR: u64 = 3_600_000;
 /// How long an answer is good for: what Claude finds on the web about a new game changes.
-const FRESH: u64 = 3 * 24 * HOUR;
+const FRESH: u64 = 12 * HOUR;
 const FILE: &str = "past.json";
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
